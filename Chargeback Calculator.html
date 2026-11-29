@@ -4097,7 +4097,8 @@ function calcDisputeChargeback(d){
       }
 
       seenFileSvcs.forEach(({ sName, cName, dimension }) => {
-        const pVal = price(sName, cName, normalizePixelName(dimension || pix));
+        const pDim = normalizePixelName(dimension || pix);
+        const pVal = price(sName, cName, pDim);
         const prc = pVal != null ? pVal : 0;
         totalBasePrice += prc;
         totalServiceCount++;
