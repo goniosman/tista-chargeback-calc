@@ -145,18 +145,11 @@ def launch_playwright_context(p, headless=DEFAULT_HEADLESS):
         "--disable-setuid-sandbox",
         "--disable-dev-shm-usage",
         "--disable-gpu",
-        "--js-flags=--max-old-space-size=64",
-        "--renderer-process-limit=1",
-        "--single-process",
-        "--no-zygote",
-        "--disable-software-rasterizer",
         "--disable-extensions",
         "--disable-background-networking",
         "--disable-default-apps",
         "--disable-sync",
         "--disable-translate",
-        "--disk-cache-size=1",
-        "--media-cache-size=1",
         "--safebrowsing-disable-auto-update",
         "--mute-audio"
     ]
@@ -2964,15 +2957,32 @@ def batch_close_disputes_on_tista(items: list, headless: bool = False):
     }
 
 def check_tista_login_status():
-    """Checks if Tista profile exists and has saved session cookies/storage."""
+    """Checks if Tista session is valid and active."""
     profile_dir = resolve_profile_dir()
-    if not profile_dir.exists():
-        return {"logged_in": False, "reason": "No profile directory"}
     has_cookies = False
-    for cp in [profile_dir / "saved_cookies.json", APP_DIR / "saved_cookies.json", profile_dir / "Default" / "Network" / "Cookies", profile_dir / "Default" / "Cookies", profile_dir / "Cookies"]:
+    for cp in [DATA_DIR / "saved_cookies.json", profile_dir / "saved_cookies.json", APP_DIR / "saved_cookies.json"]:
         if cp.exists() and cp.stat().st_size > 0:
             has_cookies = True
             break
+    if not has_cookies:
+        for cp in [profile_dir / "Default" / "Network" / "Cookies", profile_dir / "Default" / "Cookies", profile_dir / "Cookies"]:
+            if cp.exists() and cp.stat().st_size > 0:
+                has_cookies = True
+                break
+    if not has_cookies:
+        return {"logged_in": False, "reason": "No saved credentials"}
+
+    try:
+        s = get_tista_http_session()
+        if s:
+            r = s.get(f"{BASE_URL}/manage/vendors/1/order_disputes", timeout=4, allow_redirects=False)
+            if r.status_code == 200:
+                return {"logged_in": True, "active": True}
+            elif r.status_code in (301, 302) and "sign_in" in r.headers.get("Location", ""):
+                return {"logged_in": False, "reason": "Session expired"}
+    except Exception:
+        pass
+
     return {"logged_in": has_cookies, "profile_dir": str(profile_dir)}
 
 def login_tista_direct_http(email, password):
@@ -3037,7 +3047,7 @@ def perform_tista_login(email=None, password=None):
     # If email and password provided, try ultra-fast direct HTTP login first (avoids browser launch & memory spike)
     if email and password:
         if login_tista_direct_http(email, password):
-            return {"status": "ok", "message": "Successfully logged in to Tista via direct API (ultra-low memory)"}
+            return {"status": "success", "message": "Successfully logged in to Tista via direct API (ultra-low memory)"}
 
     # In cloud environments (Render), login runs headless with env credentials.
     # On local desktop, login opens a visible Google Chrome window so the user can sign in.
@@ -3123,6 +3133,22 @@ def perform_tista_login(email=None, password=None):
                             err_msg = txt
             except Exception:
                 pass
+
+        if is_logged_in:
+            try:
+                cookies = ctx.cookies()
+                tista_cookies = [c for c in cookies if "tista" in c.get("domain", "")]
+                if tista_cookies:
+                    for out_p in [DATA_DIR / "saved_cookies.json", APP_DIR / "saved_cookies.json", profile_dir / "saved_cookies.json"]:
+                        try:
+                            out_p.parent.mkdir(parents=True, exist_ok=True)
+                            out_p.write_text(json.dumps(tista_cookies, indent=2), encoding="utf-8")
+                        except Exception:
+                            pass
+                    get_tista_http_session(force_refresh=True)
+                    print(f"[✓] Exported {len(tista_cookies)} active session cookies to saved_cookies.json")
+            except Exception as ce:
+                print(f"[!] Cookie export error: {ce}")
 
         time.sleep(1)
         ctx.close()
@@ -3906,7 +3932,7 @@ class TistaRequestHandler(SimpleHTTPRequestHandler):
         if parsed.path in ("/api/login", "/api/tista_login"):
             try:
                 res = perform_tista_login(email=data.get("email"), password=data.get("password"))
-                self.send_response(200 if res.get("status") == "success" else 400)
+                self.send_response(200 if res.get("status") in ("success", "ok") else 400)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.end_headers()
                 self.wfile.write(json.dumps(res, ensure_ascii=False).encode("utf-8"))

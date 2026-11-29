@@ -78,6 +78,16 @@ def main():
         if "sign_in" not in final_url and "login" not in final_url:
             print("\n" + "=" * 60)
             print(" [✓] TISTA LOGIN VERIFIED SUCCESSFULLY!")
+            try:
+                import json
+                cookies = ctx.cookies()
+                tista_cookies = [c for c in cookies if "tista" in c.get("domain", "")]
+                if tista_cookies:
+                    for out_p in [APP_DIR / "saved_cookies.json", profile / "saved_cookies.json"]:
+                        out_p.write_text(json.dumps(tista_cookies, indent=2), encoding="utf-8")
+                    print(f" [✓] Exported {len(tista_cookies)} active session cookies to saved_cookies.json")
+            except Exception as ce:
+                print(f" [!] Cookie export note: {ce}")
             print(f" [✓] Active session cookies saved to: {profile}")
             print(" [✓] You can now close Chrome and use Chargeback Calculator.")
             print("=" * 60 + "\n")
