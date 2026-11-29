@@ -545,19 +545,29 @@ html, body { margin: 0; padding: 0; background: var(--bg); color: var(--ink); fo
 }
 
 table {
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   width: 100%;
   min-width: 640px;
 }
 
+thead th {
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+  z-index: 10;
+  box-shadow: inset 0 -1px 0 var(--line);
+}
+
 th {
-  font-size: 12px;
+  font-size: 12.5px;
   text-transform: capitalize;
-  color: var(--muted);
+  color: var(--ink);
   text-align: left;
-  font-weight: 600;
+  font-weight: 700;
   padding: 10px 8px;
   border-bottom: 1px solid var(--line);
+  background: var(--surface);
 }
 
 td {
@@ -4780,8 +4790,8 @@ function paneBatch(mode = null){
               <th>Severity / Tier</th>
               <th class="n">Qty</th>
               <th class="n">Unit Price</th>
-              <th class="n">Chargeback ($)</th>
-              <th class="n" style="text-align:right">Order Value ($)</th>
+              <th class="n">Chargeback</th>
+              <th class="n" style="text-align:right">Order Value</th>
               <th style="text-align:center">Action</th>
             </tr>
           </thead>
