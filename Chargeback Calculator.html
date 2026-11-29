@@ -5199,8 +5199,9 @@ async function fetchRowFilenamesIfEmpty(idx) {
       if (!d.is_all_images) {
         d.filenames = fileItems.map(f => f.filename);
       }
-      d.all_order_files = fileItems;
-      d.total_files = fileItems.length;
+      d.all_order_files = (orderData && orderData.files && orderData.files.length) ? orderData.files : fileItems;
+      d.total_files = (orderData && (orderData.total_files || (orderData.files && orderData.files.length))) || fileItems.length;
+      if (orderData && orderData.order_value) d.order_value = orderData.order_value;
       d.fault_quantity = dealQty; // Strictly equal!
       // Auto-detect dominant service & category
       const svcCounts = {};

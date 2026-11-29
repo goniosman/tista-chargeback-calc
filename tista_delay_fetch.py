@@ -1106,18 +1106,13 @@ def fetch_order_files_direct_api(order_id: str, session=None):
                     "numeric_cat": num_c
                 })
 
+            # User rule: Only files with assigned tasks/categories are counted; skip "No tasks" files
             if not svcs:
-                svcs.append({
-                    "service": "Clipping path",
-                    "raw_name": "Clipping path",
-                    "complexity": "C1",
-                    "category": "Category 1",
-                    "numeric_cat": 1.0
-                })
+                continue
 
             disp = ", ".join([f"{s['service']} ({s['category']})" for s in svcs])
             parsed_files.append({
-                "id": idx + 1,
+                "id": len(parsed_files) + 1,
                 "filename": filename,
                 "location": f_loc,
                 "dimension": dim_label,
@@ -1125,13 +1120,15 @@ def fetch_order_files_direct_api(order_id: str, session=None):
                 "services_display": disp
             })
 
+        ov = calculate_order_value_from_files_py(parsed_files)
         corr_data = {
             "order_id": oid,
             "contractor": contractor,
             "order_duration": turnaround,
             "pixel": "> 5000",
             "total_files": len(parsed_files),
-            "files": parsed_files
+            "files": parsed_files,
+            "order_value": ov
         }
         for path_cand in [DATA_DIR, APP_DIR]:
             try:
@@ -1697,10 +1694,15 @@ def extract_order_files_with_page(page, order_id: str):
 
         files_list = []
         for f in files_raw:
+            raw_text = (f.get("services_raw") or "").lower()
+            if "no task" in raw_text or "no_task" in raw_text:
+                continue
             clean_svcs = deduplicate_file_services(f.get("services") or [])
-            svcs_display = ", ".join([f"{s['service']} ({s['category']})" for s in clean_svcs]) if clean_svcs else "Clipping path (Category 1)"
+            if not clean_svcs:
+                continue
+            svcs_display = ", ".join([f"{s['service']} ({s['category']})" for s in clean_svcs])
             files_list.append({
-                "id": f.get("id"),
+                "id": len(files_list) + 1,
                 "filename": f.get("filename"),
                 "location": f.get("location") or contractor,
                 "dimension": f.get("dimension") or ">5000px",
@@ -1708,13 +1710,15 @@ def extract_order_files_with_page(page, order_id: str):
                 "services_display": svcs_display
             })
 
+        ov = calculate_order_value_from_files_py(files_list)
         corr_res = {
             "order_id": oid,
             "contractor": contractor,
             "order_duration": turnaround,
             "pixel": "> 5000",
             "total_files": len(files_list),
-            "files": files_list
+            "files": files_list,
+            "order_value": ov
         }
         for path_cand in [DATA_DIR, APP_DIR]:
             try:
