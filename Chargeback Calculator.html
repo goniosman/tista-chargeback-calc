@@ -4038,6 +4038,7 @@ function calcDisputeChargeback(d){
   const svcBreakdown = {};
   const uniqueSvcs = new Set();
   const uniqueCats = new Set();
+  const uniqueDims = new Set();
 
   if (filesList.length > 0) {
     filesList.forEach(f => {
@@ -4102,9 +4103,10 @@ function calcDisputeChargeback(d){
         totalServiceCount++;
         uniqueSvcs.add(sName);
         uniqueCats.add(cName);
-        const bKey = `${sName} (${cName})`;
+        uniqueDims.add(pDim);
+        const bKey = `${sName} (${cName}) [${pDim}]`;
         if (!svcBreakdown[bKey]) {
-          svcBreakdown[bKey] = { service: sName, category: cName, unitPrice: prc, count: 0, sum: 0 };
+          svcBreakdown[bKey] = { service: sName, category: cName, dimension: pDim, unitPrice: prc, count: 0, sum: 0 };
         }
         svcBreakdown[bKey].count++;
         svcBreakdown[bKey].sum += prc;
@@ -4126,9 +4128,10 @@ function calcDisputeChargeback(d){
       totalServiceCount += effectiveQty;
       uniqueSvcs.add(sName);
       uniqueCats.add(cName);
-      const bKey = `${sName} (${cName})`;
+      uniqueDims.add(pix);
+      const bKey = `${sName} (${cName}) [${pix}]`;
       if (!svcBreakdown[bKey]) {
-        svcBreakdown[bKey] = { service: sName, category: cName, unitPrice: prc, count: 0, sum: 0 };
+        svcBreakdown[bKey] = { service: sName, category: cName, dimension: pix, unitPrice: prc, count: 0, sum: 0 };
       }
       svcBreakdown[bKey].count += effectiveQty;
       svcBreakdown[bKey].sum += prc * effectiveQty;
@@ -4137,7 +4140,8 @@ function calcDisputeChargeback(d){
   }
 
   const hasMultiCategory = uniqueCats.size > 1;
-  const hasMultiItem = hasMultiService || hasMultiCategory;
+  const hasMultiDimension = uniqueDims.size > 1;
+  const hasMultiItem = hasMultiService || hasMultiCategory || hasMultiDimension;
 
   // Calculate Order Value (sum of base prices across all order files, or fileDetails, or qty * base price)
   let orderValue = 0;
@@ -4260,6 +4264,7 @@ function calcDisputeChargeback(d){
       isCapped,
       hasMultiService,
       hasMultiCategory,
+      hasMultiDimension,
       hasMultiItem,
       totalBasePrice,
       totalServiceCount,
@@ -4325,6 +4330,7 @@ function calcDisputeChargeback(d){
       isCapped,
       hasMultiService,
       hasMultiCategory,
+      hasMultiDimension,
       hasMultiItem,
       totalBasePrice,
       totalServiceCount,
@@ -4845,12 +4851,15 @@ function paneBatch(mode = null){
                 <td style="min-width:145px">
                   ${isMulti ? `
                     <div style="display:flex;flex-direction:column;gap:5px">
-                      ${breakdownItems.map(bItem => `
-                        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px;background:var(--soft);padding:3px 7px;border-radius:4px;border:1px solid var(--line)" title="${esc(bItem.service)} - ${esc(bItem.category)}: ${bItem.count} files">
-                          <span style="font-weight:700;color:var(--ink)">${esc(bItem.category)}</span>
+                      ${breakdownItems.map(bItem => {
+                        const dimLabel = (r.hasMultiDimension && bItem.dimension) ? ` (${bItem.dimension})` : '';
+                        return `
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px;background:var(--soft);padding:3px 7px;border-radius:4px;border:1px solid var(--line)" title="${esc(bItem.service)} - ${esc(bItem.category)}${dimLabel}: ${bItem.count} files">
+                          <span style="font-weight:700;color:var(--ink)">${esc(bItem.category)}<span style="font-size:9.5px;color:var(--muted);font-weight:600">${esc(dimLabel)}</span></span>
                           <span class="badge" style="background:rgba(59,91,240,0.12);color:var(--primary);font-weight:700;padding:1px 6px;border-radius:4px;font-size:10.5px">${bItem.count} files</span>
                         </div>
-                      `).join('')}
+                        `;
+                      }).join('')}
                     </div>
                   ` : (r.hasMultiService ? `
                     <div style="display:flex;flex-direction:column;gap:5px">
@@ -4917,11 +4926,14 @@ function paneBatch(mode = null){
                 <td class="n" style="font-family:var(--font-mono);white-space:nowrap">
                   ${isMulti ? `
                     <div style="display:flex;flex-direction:column;gap:5px;align-items:flex-end">
-                      ${breakdownItems.map(bItem => `
-                        <div style="font-size:11.5px;font-family:var(--font-mono);color:var(--ink-secondary);padding:3px 0" title="${esc(bItem.category)}: ${bItem.count} × ${money(bItem.unitPrice)} = ${money(bItem.chargeback || bItem.sum)}">
-                          <span style="font-size:10px;color:var(--muted)">${esc(bItem.category.replace('Category ', 'C'))}:</span> <strong>${money(bItem.chargeback || bItem.sum)}</strong>
+                      ${breakdownItems.map(bItem => {
+                        const dimLabel = (r.hasMultiDimension && bItem.dimension) ? ` (${bItem.dimension})` : '';
+                        return `
+                        <div style="font-size:11.5px;font-family:var(--font-mono);color:var(--ink-secondary);padding:3px 0" title="${esc(bItem.category)}${dimLabel}: ${bItem.count} × ${money(bItem.unitPrice)} = ${money(bItem.chargeback || bItem.sum)}">
+                          <span style="font-size:10px;color:var(--muted)">${esc(bItem.category.replace('Category ', 'C'))}${esc(dimLabel)}:</span> <strong>${money(bItem.chargeback || bItem.sum)}</strong>
                         </div>
-                      `).join('')}
+                        `;
+                      }).join('')}
                       <div style="display:inline-flex;align-items:center;justify-content:flex-end;gap:3px;border-top:1px dashed var(--line);padding-top:4px;margin-top:2px">
                         <span style="font-size:11px;font-weight:700;color:var(--accent)">Total $</span>
                         <input type="number" step="0.01" min="0" class="bt-row-chargeback" data-idx="${item.idx}" value="${r.chargeback.toFixed(2)}" style="width:72px;text-align:right;font-family:var(--font-mono);font-size:13px;font-weight:700;color:var(--accent);padding:2px 5px;border-radius:4px;border:1px solid ${r.isCustom ? 'var(--accent)' : 'var(--line)'};background:var(--bg);" title="Click to manually edit total chargeback amount">
@@ -5323,11 +5335,11 @@ async function openDisputeInCalc(idx){
       S.del.filenames = d.filenames;
       S.del.qty = d.filenames.length;
     }
-    if(r.hasMultiService && r.svcBreakdown){
+    if((r.hasMultiService || r.hasMultiItem) && r.svcBreakdown){
       S.del.order = Object.values(r.svcBreakdown).map(item => ({
         s: item.service,
         c: item.category,
-        p: r.pix || '> 5000',
+        p: item.dimension || r.pix || '> 5000',
         q: item.count
       }));
     } else {
@@ -5350,11 +5362,11 @@ async function openDisputeInCalc(idx){
       S.corPasteText = d.filenames.join('\n');
       S.corShowPasteNames = true;
     }
-    if(r.hasMultiService && r.svcBreakdown){
+    if((r.hasMultiService || r.hasMultiItem) && r.svcBreakdown){
       S.cor.order = Object.values(r.svcBreakdown).map(item => ({
         s: item.service,
         c: item.category,
-        p: r.pix || '> 5000',
+        p: item.dimension || r.pix || '> 5000',
         q: item.count
       }));
     } else {
