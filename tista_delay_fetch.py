@@ -989,6 +989,30 @@ def get_tista_service_categories_map(session=None):
         print(f"[!] Error loading Tista service categories map: {e}")
     return {}
 
+def pixel_to_tier_label(dim_px) -> str:
+    if not dim_px:
+        return "> 5000"
+    s = str(dim_px).strip()
+    if "4001" in s and "5000" in s: return "4001-5000"
+    if "3001" in s and "4000" in s: return "3001-4000"
+    if "2001" in s and "3000" in s: return "2001-3000"
+    if "1001" in s and "2000" in s: return "1001-2000"
+    if "<" in s and "1000" in s: return "< 1000"
+    if ">" in s and "5000" in s: return "> 5000"
+    m = re.search(r"(\d+)", s)
+    if m:
+        try:
+            val = float(m.group(1))
+            if val > 5000: return "> 5000"
+            elif val >= 4001: return "4001-5000"
+            elif val >= 3001: return "3001-4000"
+            elif val >= 2001: return "2001-3000"
+            elif val >= 1001: return "1001-2000"
+            elif val > 0: return "< 1000"
+        except Exception:
+            pass
+    return "> 5000"
+
 def fetch_order_files_direct_api(order_id: str, session=None):
     """
     Fetches order files, services, and categories directly using Tista's fast JSON REST API.
@@ -1082,7 +1106,7 @@ def fetch_order_files_direct_api(order_id: str, session=None):
             f_loc = assign_loc_map.get(loc_id, contractor)
 
             dim_px = f.get("dimensionPx") or 0
-            dim_label = ">5000px" if dim_px >= 5000 else "<5000px"
+            dim_label = pixel_to_tier_label(dim_px)
 
             svcs = []
             seen_tasks = set()
@@ -1125,7 +1149,7 @@ def fetch_order_files_direct_api(order_id: str, session=None):
             "order_id": oid,
             "contractor": contractor,
             "order_duration": turnaround,
-            "pixel": "> 5000",
+            "pixel": parsed_files[0]["dimension"] if parsed_files else "> 5000",
             "total_files": len(parsed_files),
             "files": parsed_files,
             "order_value": ov
@@ -1237,15 +1261,7 @@ def normalize_category_name_py(c: str, complexity: str = "") -> str:
     return str(c).strip()
 
 def normalize_pixel_name_py(p: str) -> str:
-    if not p: return "> 5000"
-    clean = re.sub(r"px", "", str(p), flags=re.I).replace(" ", "").strip().lower()
-    if ">5000" in clean or clean == ">5000": return "> 5000"
-    if "<1000" in clean or clean == "<1000": return "< 1000"
-    standard = ["< 1000", "1001-2000", "2001-3000", "3001-4000", "4001-5000", "> 5000"]
-    for sp in standard:
-        if sp.replace(" ", "") == clean:
-            return sp
-    return "> 5000"
+    return pixel_to_tier_label(p)
 
 def get_base_price_map():
     global _PRICES_CACHE
@@ -1517,7 +1533,7 @@ def fetch_order_files_from_tista(order_id: str, headless: bool = True):
                 "id": f["id"],
                 "filename": f["filename"],
                 "location": f["location"] or contractor,
-                "dimension": f["dimension"],
+                "dimension": pixel_to_tier_label(f["dimension"]),
                 "services": clean_svcs,
                 "services_display": ", ".join(f"{s['service']} ({s['category']})" for s in clean_svcs) or f["services_raw"].replace("\n", " ")
             })
@@ -1705,7 +1721,7 @@ def extract_order_files_with_page(page, order_id: str):
                 "id": len(files_list) + 1,
                 "filename": f.get("filename"),
                 "location": f.get("location") or contractor,
-                "dimension": f.get("dimension") or ">5000px",
+                "dimension": pixel_to_tier_label(f.get("dimension") or ">5000px"),
                 "services": clean_svcs,
                 "services_display": svcs_display
             })
@@ -1715,7 +1731,7 @@ def extract_order_files_with_page(page, order_id: str):
             "order_id": oid,
             "contractor": contractor,
             "order_duration": turnaround,
-            "pixel": "> 5000",
+            "pixel": files_list[0]["dimension"] if files_list else "> 5000",
             "total_files": len(files_list),
             "files": files_list,
             "order_value": ov
@@ -3547,6 +3563,7 @@ def parse_google_slides_presentation(slide_url: str):
                     j["cached_files"] = cdata["files"]
                     j["all_order_files"] = cdata["files"]
                     j["total_files"] = cdata.get("total_files") or len(cdata["files"])
+                    j["pixel"] = cdata.get("pixel") or (cdata["files"][0].get("dimension") if cdata.get("files") else "> 5000")
                     ov = calculate_order_value_from_files_py(cdata["files"])
                     if ov > 0:
                         j["order_value"] = ov

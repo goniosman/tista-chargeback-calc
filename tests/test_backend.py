@@ -192,5 +192,30 @@ class OrderFilesTests(unittest.TestCase):
         self.assertIn("not found", res["warnings"][0])
 
 
+class PixelTierTests(unittest.TestCase):
+    def test_pixel_to_tier_label_mapping(self):
+        self.assertEqual(t.pixel_to_tier_label(4500), "4001-5000")
+        self.assertEqual(t.pixel_to_tier_label("4500px"), "4001-5000")
+        self.assertEqual(t.pixel_to_tier_label(2500), "2001-3000")
+        self.assertEqual(t.pixel_to_tier_label(3500), "3001-4000")
+        self.assertEqual(t.pixel_to_tier_label(1500), "1001-2000")
+        self.assertEqual(t.pixel_to_tier_label(500), "< 1000")
+        self.assertEqual(t.pixel_to_tier_label(5500), "> 5000")
+        self.assertEqual(t.pixel_to_tier_label("> 5000"), "> 5000")
+        self.assertEqual(t.pixel_to_tier_label("4001-5000"), "4001-5000")
+
+    def test_order_value_pixel_pricing(self):
+        files = [
+            {"dimension": "4001-5000", "services": [{"service": "Dust, spot and scratch removal", "category": "Category 1.5"}]}
+            for _ in range(20)
+        ] + [
+            {"dimension": "4001-5000", "services": [{"service": "Dust, spot and scratch removal", "category": "Category 2"}]}
+            for _ in range(2)
+        ]
+        ov = t.calculate_order_value_from_files_py(files)
+        # 20 * 0.88 + 2 * 1.64 = 17.60 + 3.28 = 20.88
+        self.assertEqual(ov, 20.88)
+
+
 if __name__ == "__main__":
     unittest.main()
