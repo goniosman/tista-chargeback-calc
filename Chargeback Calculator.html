@@ -4192,13 +4192,25 @@ function calcDisputeChargeback(d){
       raw = pr * share * effectiveQty;
     }
 
-    let finalAmount = isCustom ? Math.max(0, num(d.custom_chargeback)) : (raw > 0 ? Math.max(2.0, raw) : 0);
-
-    // Rule: Chargeback cannot exceed Order Value
+    let finalAmount = 0;
     let isCapped = false;
-    if (orderValue > 0 && finalAmount > orderValue && !isCustom) {
-      finalAmount = orderValue;
-      isCapped = true;
+    let minApplied = false;
+
+    if (isCustom) {
+      finalAmount = Math.max(0, num(d.custom_chargeback));
+    } else if (raw > 0) {
+      // Rule: Minimum $2.00 floor ALWAYS applies. Even if orderValue < $2, penalty remains $2.00.
+      // Order Value capping applies only if orderValue > $2.00 and raw > orderValue.
+      const effectiveCap = (orderValue > 0) ? Math.max(2.0, orderValue) : Infinity;
+      if (orderValue > 0 && raw > effectiveCap) {
+        finalAmount = effectiveCap;
+        isCapped = (orderValue > 2.0);
+        minApplied = false;
+      } else {
+        finalAmount = Math.max(2.0, raw);
+        minApplied = (raw < 2.0);
+        isCapped = false;
+      }
     }
 
     const durH = durDays * 24;
@@ -4226,7 +4238,7 @@ function calcDisputeChargeback(d){
       rawAmount: raw,
       chargeback: finalAmount,
       isCustom: isCustom,
-      minApplied: !isCustom && !isCapped && raw > 0 && raw < 2.0,
+      minApplied: minApplied,
       orderValue,
       orderTotalFiles,
       isCapped,
@@ -4258,13 +4270,25 @@ function calcDisputeChargeback(d){
       raw = pr * mult * effectiveQty;
     }
 
-    let finalAmount = isCustom ? Math.max(0, num(d.custom_chargeback)) : (raw > 0 ? Math.max(2.0, raw) : 0);
-
-    // Rule: Chargeback cannot exceed Order Value
+    let finalAmount = 0;
     let isCapped = false;
-    if (orderValue > 0 && finalAmount > orderValue && !isCustom) {
-      finalAmount = orderValue;
-      isCapped = true;
+    let minApplied = false;
+
+    if (isCustom) {
+      finalAmount = Math.max(0, num(d.custom_chargeback));
+    } else if (raw > 0) {
+      // Rule: Minimum $2.00 floor ALWAYS applies. Even if orderValue < $2, penalty remains $2.00.
+      // Order Value capping applies only if orderValue > $2.00 and raw > orderValue.
+      const effectiveCap = (orderValue > 0) ? Math.max(2.0, orderValue) : Infinity;
+      if (orderValue > 0 && raw > effectiveCap) {
+        finalAmount = effectiveCap;
+        isCapped = (orderValue > 2.0);
+        minApplied = false;
+      } else {
+        finalAmount = Math.max(2.0, raw);
+        minApplied = (raw < 2.0);
+        isCapped = false;
+      }
     }
 
     return {
@@ -4279,7 +4303,7 @@ function calcDisputeChargeback(d){
       rawAmount: raw,
       chargeback: finalAmount,
       isCustom: isCustom,
-      minApplied: !isCustom && !isCapped && raw > 0 && raw < 2.0,
+      minApplied: minApplied,
       orderValue,
       orderTotalFiles,
       isCapped,
