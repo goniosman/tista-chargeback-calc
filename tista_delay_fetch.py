@@ -3628,7 +3628,7 @@ class TistaRequestHandler(SimpleHTTPRequestHandler):
         # Allow trusted project frontends (Vercel, Render, GitHub Pages) and local files
         parsed = urlparse(origin)
         h = (parsed.hostname or "").lower()
-        if h.endswith(".vercel.app") or h.endswith(".onrender.com") or h.endswith(".github.io"):
+        if h.endswith(".vercel.app") or h.endswith(".onrender.com") or h.endswith(".hf.space") or h.endswith(".github.io"):
             return True
         if _LOCAL_ORIGIN_RE.match(origin) or origin == "null" or not origin:
             return True  # local page, or the HTML opened straight from disk (file://)
