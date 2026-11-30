@@ -4794,17 +4794,18 @@ function paneBatch(mode = null){
             <tr>
               <th style="width:35px">#</th>
               <th>Order ID</th>
-              <th>Fault at</th>
+              <th>Fault At</th>
               <th>Reason</th>
               <th>Contractor</th>
               <th>Service</th>
               <th>Category</th>
+              <th style="text-align:center">Qty</th>
               <th>Pixel Range</th>
-              <th>Severity / Tier</th>
-              <th class="n">Qty</th>
               <th class="n">Unit Price</th>
-              <th class="n">Chargeback</th>
+              <th class="n">Per Category</th>
               <th class="n" style="text-align:right">Order Value</th>
+              <th>Severity</th>
+              <th class="n">Total Chargeback</th>
               <th style="text-align:center">Action</th>
             </tr>
           </thead>
@@ -4849,23 +4850,24 @@ function paneBatch(mode = null){
                     <option value="Delay"${d.dispute_reason==='Delay'?' selected':''}>Delay</option>
                     <option value="Technical fault"${d.dispute_reason==='Technical fault'?' selected':''}>Technical fault</option>
                   </select>
+                  ${r.reason === 'Delay' ? `
+                    <div style="margin-top:4px;font-size:10px;font-family:var(--font-mono);color:#d9531e;background:rgba(217,83,30,0.08);padding:3px 5px;border-radius:4px;border:1px solid rgba(217,83,30,0.22);line-height:1.3" title="Order Duration: ${r.durFormatted} | Delay Time: ${r.delFormatted} (${r.pctFormatted})">
+                      <div style="white-space:nowrap">⏱️ <strong>Dur:</strong> ${r.durFormatted} ➔ <strong>Delay:</strong> ${r.delFormatted}</div>
+                      <div style="font-weight:600;color:var(--ink-secondary);margin-top:1px">${r.pctFormatted} · ${r.factorDetail}</div>
+                    </div>
+                  ` : `
+                    <div style="font-size:10.5px;color:var(--muted);margin-top:2px;font-family:var(--font-mono)">${esc(r.factorDetail || r.factorLabel)}</div>
+                  `}
                 </td>
                 <td style="font-weight:500">${esc(d.contractor)}</td>
                 <td style="min-width:180px">
-                  ${r.hasMultiService ? `
-                    <div style="display:flex;flex-direction:column;gap:4px">
-                      <div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap">
-                        <span style="font-size:11px;font-weight:700;padding:2px 7px;border-radius:4px;background:rgba(43,175,149,0.18);color:var(--accent);border:1px solid rgba(43,175,149,0.4)" title="${r.totalServiceCount} service items across ${r.qty} delayed files">
-                          ✨ ${r.uniqueServicesCount} Services (${r.totalServiceCount} items)
-                        </span>
-                      </div>
-                      <div style="display:flex;flex-direction:column;gap:2px;margin-top:2px">
-                        ${(r.uniqueSvcsList || []).map(sn => `
-                          <span style="font-size:11.5px;font-weight:600;color:var(--ink);display:inline-flex;align-items:center;gap:4px">
-                            <span style="color:var(--accent);font-size:10px">●</span> ${esc(sn)}
-                          </span>
-                        `).join('')}
-                      </div>
+                  ${isMulti ? `
+                    <div style="display:flex;flex-direction:column;gap:6px">
+                      ${breakdownItems.map(bItem => `
+                        <div style="min-height:28px;display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--ink);white-space:nowrap" title="${esc(bItem.service)}">
+                          <span style="color:var(--primary);font-size:11px">●</span> ${esc(bItem.service)}
+                        </div>
+                      `).join('')}
                     </div>
                   ` : `
                     <select class="bt-row-svc" data-idx="${item.idx}" style="font-size:12px;padding:3px 5px;max-width:170px;border-radius:4px;border:1px solid var(--line);background:var(--bg)">
@@ -4873,49 +4875,50 @@ function paneBatch(mode = null){
                     </select>
                   `}
                 </td>
-                <td style="min-width:145px">
+                <td style="min-width:110px">
                   ${isMulti ? `
-                    <div style="display:flex;flex-direction:column;gap:5px">
-                      ${breakdownItems.map(bItem => {
-                        const dimLabel = bItem.dimension ? ` (${bItem.dimension})` : '';
-                        return `
-                        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px;background:var(--soft);padding:3px 7px;border-radius:4px;border:1px solid var(--line)" title="${esc(bItem.service)} - ${esc(bItem.category)}${dimLabel}: ${bItem.count} files">
-                          <span style="font-weight:700;color:var(--ink)">${esc(bItem.category)}<span style="font-size:9.5px;color:var(--muted);font-weight:600">${esc(dimLabel)}</span></span>
-                          <span class="badge" style="background:rgba(59,91,240,0.12);color:var(--primary);font-weight:700;padding:1px 6px;border-radius:4px;font-size:10.5px">${bItem.count} files</span>
+                    <div style="display:flex;flex-direction:column;gap:6px">
+                      ${breakdownItems.map(bItem => `
+                        <div style="min-height:28px;display:flex;align-items:center">
+                          <span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:4px;background:var(--soft);border:1px solid var(--line);color:var(--ink);white-space:nowrap">
+                            ${esc(bItem.category)}
+                          </span>
                         </div>
-                        `;
-                      }).join('')}
-                    </div>
-                  ` : (r.hasMultiService ? `
-                    <div style="display:flex;flex-direction:column;gap:5px">
-                      ${(r.uniqueSvcsList || []).map(sn => {
-                        const curCatForSvc = (d.service_categories && d.service_categories[sn]) || (r.svcBreakdown && r.svcBreakdown[sn]?.category) || d.cat || 'Category 1';
-                        const sCats = catsOf(sn).length ? catsOf(sn) : ['Category 1', 'Category 1.5', 'Category 2'];
-                        return `
-                          <div style="display:flex;align-items:center;justify-content:space-between;gap:5px;font-size:11px;background:var(--soft);padding:2px 5px;border-radius:4px;border:1px solid var(--line)" title="Service: ${esc(sn)}">
-                            <span style="font-weight:600;font-size:10px;color:var(--ink-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:75px">${esc(sn)}:</span>
-                            <select class="bt-row-multi-cat" data-idx="${item.idx}" data-svc="${esc(sn)}" style="font-size:11px;padding:2px 4px;border-radius:3px;border:1px solid var(--line);background:var(--bg);font-weight:700;color:var(--primary);cursor:pointer" title="Change category for ${esc(sn)}">
-                              ${sCats.map(c => `<option value="${esc(c)}"${c === curCatForSvc ? ' selected' : ''}>${esc(c.replace('Category ', 'C'))}</option>`).join('')}
-                            </select>
-                          </div>
-                        `;
-                      }).join('')}
+                      `).join('')}
                     </div>
                   ` : `
                     <select class="bt-row-cat" data-idx="${item.idx}" style="font-size:12px;padding:3px 5px;max-width:125px;border-radius:4px;border:1px solid var(--line);background:var(--bg)">
                       ${allCatList.map(c => `<option value="${esc(c)}"${c===curCat?' selected':''}>${esc(c)}</option>`).join('')}
                     </select>
-                  `)}
+                  `}
                 </td>
-                <td style="min-width:120px">
+                <td class="n" style="min-width:45px;text-align:center">
                   ${isMulti ? `
-                    <div style="display:flex;flex-direction:column;gap:5px">
+                    <div style="display:flex;flex-direction:column;gap:6px;align-items:center">
+                      ${breakdownItems.map(bItem => `
+                        <div style="min-height:28px;display:flex;align-items:center;justify-content:center">
+                          <span style="font-size:11px;font-weight:700;font-family:var(--font-mono);padding:2px 7px;border-radius:4px;background:rgba(59,91,240,0.1);color:var(--primary);border:1px solid rgba(59,91,240,0.25);min-width:18px;text-align:center">
+                            ${bItem.count}
+                          </span>
+                        </div>
+                      `).join('')}
+                    </div>
+                  ` : `
+                    <span style="font-size:11.5px;font-weight:700;font-family:var(--font-mono);padding:2px 8px;border-radius:4px;background:rgba(59,91,240,0.1);color:var(--primary);border:1px solid rgba(59,91,240,0.25)">
+                      ${r.qty}
+                    </span>
+                  `}
+                </td>
+                <td style="min-width:100px">
+                  ${isMulti ? `
+                    <div style="display:flex;flex-direction:column;gap:6px">
                       ${breakdownItems.map(bItem => {
                         const dimVal = bItem.dimension || curPix;
                         return `
-                        <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;font-size:11px;background:var(--soft);padding:3px 7px;border-radius:4px;border:1px solid var(--line)" title="Pixel band: ${esc(dimVal)} (${bItem.count} files)">
-                          <span style="font-weight:700;color:var(--ink);font-family:var(--font-mono)">${esc(dimVal)}</span>
-                          <span style="font-size:10px;color:var(--muted)">${bItem.count}f</span>
+                        <div style="min-height:28px;display:flex;align-items:center">
+                          <span style="font-size:11px;font-weight:700;font-family:var(--font-mono);padding:2px 8px;border-radius:4px;background:var(--soft);border:1px solid var(--line);color:var(--ink);white-space:nowrap">
+                            ${esc(dimVal)}
+                          </span>
                         </div>
                         `;
                       }).join('')}
@@ -4926,74 +4929,38 @@ function paneBatch(mode = null){
                     </select>
                   `}
                 </td>
-                <td>
-                  <select class="bt-row-sev" data-idx="${item.idx}" style="font-size:12px;padding:3px 6px;max-width:130px;border-radius:4px;border:1px solid var(--line);background:var(--bg);font-weight:600">
-                    ${(r.reason === 'Delay' ? ['Low', 'Medium', 'High', 'Critical'] : FAULT_SEVERITIES).map(s => `<option value="${esc(s)}"${s === canonicalSeverity(d.fault_severity || r.sevKey || 'Low') ? ' selected' : ''}>${esc(s)}</option>`).join('')}
-                  </select>
-                  ${r.reason === 'Delay' ? `
-                    <div style="margin-top:4px;font-size:11px;font-family:var(--font-mono);color:#d9531e;background:rgba(217,83,30,0.08);padding:3px 6px;border-radius:4px;border:1px solid rgba(217,83,30,0.22);line-height:1.35" title="Order Duration: ${r.durFormatted} | Delay Time: ${r.delFormatted} (${r.pctFormatted})">
-                      <div style="white-space:nowrap">⏱️ <strong>Dur:</strong> ${r.durFormatted} ➔ <strong>Delay:</strong> ${r.delFormatted}</div>
-                      <div style="font-weight:600;color:var(--ink-secondary);margin-top:1px">${r.pctFormatted} · ${r.factorDetail}</div>
-                    </div>
-                  ` : `
-                    <div style="font-size:11px;color:var(--muted);margin-top:2px;font-family:var(--font-mono)">${esc(r.factorDetail || r.factorLabel)}</div>
-                  `}
-                </td>
-                <td class="n" style="font-family:var(--font-mono);font-weight:600">
+                <td class="n" style="min-width:75px">
                   ${isMulti ? `
-                    <div style="display:flex;flex-direction:column;gap:5px;text-align:right">
+                    <div style="display:flex;flex-direction:column;gap:6px;align-items:flex-end">
                       ${breakdownItems.map(bItem => `
-                        <div style="font-size:11.5px;font-weight:700;padding:3px 0">${bItem.count}</div>
-                      `).join('')}
-                      <div style="font-size:10px;color:var(--muted);border-top:1px dashed var(--line);padding-top:2px;font-weight:600">Total: ${r.qty}</div>
-                    </div>
-                  ` : `
-                    ${r.qty}
-                    ${r.hasMultiService ? `<div style="font-size:9.5px;font-weight:normal;color:var(--muted)" title="${r.totalServiceCount} service items across ${r.qty} delayed files">${r.totalServiceCount} svcs</div>` : ''}
-                  `}
-                </td>
-                <td class="n" style="font-family:var(--font-mono)">
-                  ${isMulti ? `
-                    <div style="display:flex;flex-direction:column;gap:5px;text-align:right">
-                      ${breakdownItems.map(bItem => `
-                        <div style="font-size:11.5px;font-family:var(--font-mono);font-weight:600;padding:3px 0">${money(bItem.unitPrice)}</div>
-                      `).join('')}
-                      <div style="font-size:10px;color:var(--muted);border-top:1px dashed var(--line);padding-top:2px" title="Average rate per unit">~${money(r.avgUnitPrice)}</div>
-                    </div>
-                  ` : (r.hasMultiService ? `
-                    <div style="font-weight:700;color:var(--ink)" title="Sum of all services across all delayed files">${money(r.totalBasePrice)} <span style="font-size:9.5px;font-weight:normal;color:var(--muted)">base</span></div>
-                    <div style="font-size:10px;color:var(--muted);margin-top:1px" title="${money(r.totalBasePrice)} / ${r.qty} delayed files">~${money(r.avgUnitPrice)}/file</div>
-                  ` : `
-                    ${money(r.pr)}
-                  `)}
-                </td>
-                <td class="n" style="font-family:var(--font-mono);white-space:nowrap">
-                  ${isMulti ? `
-                    <div style="display:flex;flex-direction:column;gap:5px;align-items:flex-end">
-                      ${breakdownItems.map(bItem => {
-                        const dimLabel = (r.hasMultiDimension && bItem.dimension) ? ` (${bItem.dimension})` : '';
-                        return `
-                        <div style="font-size:11.5px;font-family:var(--font-mono);color:var(--ink-secondary);padding:3px 0" title="${esc(bItem.category)}${dimLabel}: ${bItem.count} × ${money(bItem.unitPrice)} = ${money(bItem.chargeback || bItem.sum)}">
-                          <span style="font-size:10px;color:var(--muted)">${esc(bItem.category.replace('Category ', 'C'))}${esc(dimLabel)}:</span> <strong>${money(bItem.chargeback || bItem.sum)}</strong>
+                        <div style="min-height:28px;display:flex;align-items:center;justify-content:flex-end">
+                          <span style="font-size:11.5px;font-weight:700;font-family:var(--font-mono);padding:2px 7px;border-radius:4px;background:var(--surface);border:1px solid var(--line);color:var(--ink);white-space:nowrap">
+                            ${money(bItem.unitPrice)}
+                          </span>
                         </div>
-                        `;
-                      }).join('')}
-                      <div style="display:inline-flex;align-items:center;justify-content:flex-end;gap:3px;border-top:1px dashed var(--line);padding-top:4px;margin-top:2px">
-                        <span style="font-size:11px;font-weight:700;color:var(--accent)">Total $</span>
-                        <input type="number" step="0.01" min="0" class="bt-row-chargeback" data-idx="${item.idx}" value="${r.chargeback.toFixed(2)}" style="width:72px;text-align:right;font-family:var(--font-mono);font-size:13px;font-weight:700;color:var(--accent);padding:2px 5px;border-radius:4px;border:1px solid ${r.isCustom ? 'var(--accent)' : 'var(--line)'};background:var(--bg);" title="Click to manually edit total chargeback amount">
-                      </div>
-                      ${r.isCapped ? `<div style="font-size:9.5px;color:#d9531e;font-weight:700" title="Chargeback exceeded Order Value and was capped at ${money(r.orderValue)}">🔒 Capped at Order Value</div>` : ''}
-                      ${r.minApplied ? '<div style="font-size:10px;margin-top:1px"><span class="badge-min">Min $2</span></div>' : ''}
-                      ${r.isCustom ? '<div style="font-size:9.5px;color:var(--accent);font-weight:600;margin-top:1px">Custom</div>' : ''}
+                      `).join('')}
                     </div>
                   ` : `
-                    <div style="display:inline-flex;align-items:center;justify-content:flex-end;gap:3px">
-                      <span style="font-size:12px;font-weight:700;color:var(--accent)">$</span>
-                      <input type="number" step="0.01" min="0" class="bt-row-chargeback" data-idx="${item.idx}" value="${r.chargeback.toFixed(2)}" style="width:72px;text-align:right;font-family:var(--font-mono);font-size:13px;font-weight:700;color:var(--accent);padding:2px 5px;border-radius:4px;border:1px solid ${r.isCustom ? 'var(--accent)' : 'var(--line)'};background:var(--bg);" title="Click to manually edit chargeback amount">
+                    <span style="font-size:11.5px;font-weight:700;font-family:var(--font-mono);padding:2px 7px;border-radius:4px;background:var(--surface);border:1px solid var(--line);color:var(--ink)">
+                      ${money(r.pr)}
+                    </span>
+                  `}
+                </td>
+                <td class="n" style="min-width:85px">
+                  ${isMulti ? `
+                    <div style="display:flex;flex-direction:column;gap:6px;align-items:flex-end">
+                      ${breakdownItems.map(bItem => `
+                        <div style="min-height:28px;display:flex;align-items:center;justify-content:flex-end">
+                          <span style="font-size:11.5px;font-weight:700;font-family:var(--font-mono);padding:2px 7px;border-radius:4px;background:var(--surface);border:1px solid var(--line);color:var(--ink);white-space:nowrap">
+                            ${money(bItem.chargeback || bItem.sum)}
+                          </span>
+                        </div>
+                      `).join('')}
                     </div>
-                    ${r.isCapped ? `<div style="font-size:9.5px;color:#d9531e;font-weight:700" title="Chargeback exceeded Order Value and was capped at ${money(r.orderValue)}">🔒 Capped at Order Value</div>` : ''}
-                    ${r.minApplied ? '<div style="font-size:10px;margin-top:1px"><span class="badge-min">Min $2</span></div>' : ''}
-                    ${r.isCustom ? '<div style="font-size:9.5px;color:var(--accent);font-weight:600;margin-top:1px">Custom</div>' : ''}
+                  ` : `
+                    <span style="font-size:11.5px;font-weight:700;font-family:var(--font-mono);padding:2px 7px;border-radius:4px;background:var(--surface);border:1px solid var(--line);color:var(--ink)">
+                      ${money(r.rawAmount || r.chargeback)}
+                    </span>
                   `}
                 </td>
                 <td class="n" style="font-family:var(--font-mono);text-align:right;white-space:nowrap" title="Order Value: Total contractor base rate for order">
@@ -5003,6 +4970,20 @@ function paneBatch(mode = null){
                   <div style="font-size:10px;color:var(--muted);margin-top:1px">
                     ${r.orderTotalFiles || r.qty} files
                   </div>
+                </td>
+                <td>
+                  <select class="bt-row-sev" data-idx="${item.idx}" style="font-size:12px;padding:3px 6px;max-width:110px;border-radius:4px;border:1px solid var(--line);background:var(--bg);font-weight:600">
+                    ${(r.reason === 'Delay' ? ['Low', 'Medium', 'High', 'Critical'] : FAULT_SEVERITIES).map(s => `<option value="${esc(s)}"${s === canonicalSeverity(d.fault_severity || r.sevKey || 'Low') ? ' selected' : ''}>${esc(s)}</option>`).join('')}
+                  </select>
+                </td>
+                <td class="n" style="font-family:var(--font-mono);white-space:nowrap">
+                  <div style="display:inline-flex;align-items:center;justify-content:flex-end;gap:3px">
+                    <span style="font-size:12px;font-weight:700;color:var(--accent)">$</span>
+                    <input type="number" step="0.01" min="0" class="bt-row-chargeback" data-idx="${item.idx}" value="${r.chargeback.toFixed(2)}" style="width:72px;text-align:right;font-family:var(--font-mono);font-size:13px;font-weight:700;color:var(--accent);padding:2px 5px;border-radius:4px;border:1px solid ${r.isCustom ? 'var(--accent)' : 'var(--line)'};background:var(--bg);" title="Click to manually edit total chargeback amount">
+                  </div>
+                  ${r.isCapped ? `<div style="font-size:9.5px;color:#d9531e;font-weight:700" title="Chargeback exceeded Order Value and was capped at ${money(r.orderValue)}">🔒 Capped at Order Value</div>` : ''}
+                  ${r.minApplied ? '<div style="font-size:10px;margin-top:1px"><span class="badge-min">Min $2</span></div>' : ''}
+                  ${r.isCustom ? '<div style="font-size:9.5px;color:var(--accent);font-weight:600;margin-top:1px">Custom</div>' : ''}
                 </td>
                 <td style="text-align:center;white-space:nowrap">
                   ${(d.status && (d.status.toLowerCase().includes('close') || d.status.toLowerCase().includes('done'))) ? 
@@ -5015,11 +4996,14 @@ function paneBatch(mode = null){
           </tbody>
           <tfoot>
             <tr>
-              <td colspan="8">Total (${visibleList.length} orders)</td>
-              <td class="n">${visibleList.reduce((acc, it)=>acc+it.res.qty, 0)}</td>
+              <td colspan="7">Total (${visibleList.length} orders)</td>
+              <td class="n" style="text-align:center">${visibleList.reduce((acc, it)=>acc+it.res.qty, 0)}</td>
               <td></td>
-              <td class="n" style="font-size:15px;color:var(--accent)">${money(visibleList.reduce((acc, it)=>acc+it.res.chargeback, 0))}</td>
+              <td></td>
+              <td></td>
               <td class="n" style="font-size:14px;font-weight:700;color:var(--ink);text-align:right">${money(visibleList.reduce((acc, it)=>acc+(it.res.orderValue || 0), 0))}</td>
+              <td></td>
+              <td class="n" style="font-size:15px;color:var(--accent);text-align:right">${money(visibleList.reduce((acc, it)=>acc+it.res.chargeback, 0))}</td>
               <td></td>
             </tr>
           </tfoot>
@@ -5308,7 +5292,7 @@ function exportBatchCSV(){
   const disputes = b.disputes || [];
   if(!disputes.length){ alert('No disputes to export.'); return; }
 
-  const headers = ['Index', 'Order ID', 'Fault at', 'Reason', 'Contractor', 'Service', 'Category', 'Pixel Range', 'Severity/Tier', 'Fault Quantity', 'Unit Price ($)', 'Raw Calculated ($)', 'Final Chargeback ($)', 'Min $2 Applied', 'Order Value ($)'];
+  const headers = ['Index', 'Order ID', 'Fault At', 'Reason', 'Contractor', 'Service', 'Category', 'Qty', 'Pixel Range', 'Unit Price ($)', 'Per Category ($)', 'Order Value ($)', 'Severity', 'Total Chargeback ($)', 'Min $2 Applied'];
   const rows = disputes.map((d, i) => {
     const r = calcDisputeChargeback(d);
     const svcStr = r.hasMultiItem ? (r.uniqueSvcsList || []).join('; ') : r.svc;
@@ -5322,14 +5306,14 @@ function exportBatchCSV(){
       `"${d.contractor}"`,
       `"${svcStr}"`,
       `"${catStr}"`,
-      `"${pixStr}"`,
-      `"${r.factorLabel}"`,
       r.qty,
+      `"${pixStr}"`,
       r.pr.toFixed(2),
-      r.rawAmount.toFixed(2),
+      (r.rawAmount || r.chargeback).toFixed(2),
+      (r.orderValue || 0).toFixed(2),
+      `"${r.factorLabel}"`,
       r.chargeback.toFixed(2),
-      r.minApplied ? 'Yes' : 'No',
-      (r.orderValue || 0).toFixed(2)
+      r.minApplied ? 'Yes' : 'No'
     ].join(',');
   });
 
@@ -5348,13 +5332,13 @@ function copyBatchSummary(){
   const disputes = b.disputes || [];
   if(!disputes.length){ alert('No disputes to copy.'); return; }
 
-  const headers = ['Order ID', 'Fault at', 'Reason', 'Contractor', 'Service', 'Category', 'Pixel Range', 'Quantity', 'Price', 'Chargeback', 'Order Value'];
+  const headers = ['Order ID', 'Fault At', 'Reason', 'Contractor', 'Service', 'Category', 'Qty', 'Pixel Range', 'Unit Price', 'Per Category', 'Order Value', 'Severity', 'Total Chargeback'];
   const lines = disputes.map(d => {
     const r = calcDisputeChargeback(d);
     const svcStr = r.hasMultiItem ? (r.uniqueSvcsList || []).join('; ') : r.svc;
     const catStr = r.hasMultiItem ? (r.uniqueCatsList || []).join('; ') : r.cat;
     const pixStr = r.hasMultiItem ? [...new Set(Object.values(r.svcBreakdown || {}).map(b => b.dimension || r.pix))].join('; ') : (d.pix || r.pix || '> 5000');
-    return [d.order_id, d.fault_at||'', r.reason, d.contractor, svcStr, catStr, pixStr, r.qty, '$' + r.pr.toFixed(2), '$' + r.chargeback.toFixed(2), '$' + (r.orderValue || 0).toFixed(2)].join('\t');
+    return [d.order_id, d.fault_at||'', r.reason, d.contractor, svcStr, catStr, r.qty, pixStr, '$' + r.pr.toFixed(2), '$' + (r.rawAmount || r.chargeback).toFixed(2), '$' + (r.orderValue || 0).toFixed(2), r.factorLabel, '$' + r.chargeback.toFixed(2)].join('\t');
   });
 
   const text = headers.join('\t') + '\n' + lines.join('\n');
