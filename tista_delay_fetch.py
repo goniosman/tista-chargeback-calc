@@ -153,6 +153,15 @@ def launch_playwright_context(p, headless=DEFAULT_HEADLESS):
         "--safebrowsing-disable-auto-update",
         "--mute-audio"
     ]
+    if IS_CLOUD_ENV:
+        args.extend([
+            "--renderer-process-limit=1",
+            "--js-flags=--max-old-space-size=160",
+            "--disable-site-isolation-trials",
+            "--disable-breakpad",
+            "--disable-component-update",
+            "--disable-features=SitePerProcess",
+        ])
     viewport = {"width": 1280, "height": 800}
 
     ctx = None
@@ -224,6 +233,18 @@ def launch_playwright_context(p, headless=DEFAULT_HEADLESS):
                 print(f"[!] Error loading saved cookies: {e}")
 
     return ctx
+
+def setup_low_memory_page(page):
+    """Aborts heavy assets (images, fonts, media) in cloud environments to keep RAM < 200MB."""
+    if IS_CLOUD_ENV and page:
+        try:
+            page.route(
+                re.compile(r"\.(png|jpe?g|webp|gif|svg|woff2?|ttf|eot|ico|mp4|webm|avi)(\?.*)?$", re.IGNORECASE),
+                lambda route: route.abort()
+            )
+        except Exception:
+            pass
+    return page
 
 KNOWN_SERVICES = [
     "Multi-clipping path", "Clipping path", "Image masking", "Drop shadow",
@@ -634,7 +655,7 @@ def fetch_order_from_tista(order_id: str, headless: bool = True):
 
     with sync_playwright() as p:
         ctx = launch_playwright_context(p, headless=headless)
-        page = ctx.pages[0] if ctx.pages else ctx.new_page()
+        page = setup_low_memory_page(ctx.pages[0] if ctx.pages else ctx.new_page())
 
         # Step 1: Ensure user is logged in
         ensure_logged_in(page)
@@ -729,7 +750,7 @@ def fetch_order_from_tista(order_id: str, headless: bool = True):
                         print(f"[*] Fast HTTP edit check note: {he}")
 
                     if not c_val and ctx:
-                        edit_page = ctx.new_page()
+                        edit_page = setup_low_memory_page(ctx.new_page())
                         try:
                             edit_page.goto(edit_url, wait_until="domcontentloaded", timeout=12000)
                             c_el = edit_page.locator("#order_dispute_comment, textarea[name*='comment']").first
@@ -1382,7 +1403,7 @@ def fetch_order_files_from_tista(order_id: str, headless: bool = True):
 
     with sync_playwright() as p:
         ctx = launch_playwright_context(p, headless=headless)
-        page = ctx.pages[0] if ctx.pages else ctx.new_page()
+        page = setup_low_memory_page(ctx.pages[0] if ctx.pages else ctx.new_page())
 
         ensure_logged_in(page)
 
@@ -1973,7 +1994,7 @@ def fetch_disputes_batch_from_tista(filters: dict = None, headless: bool = False
             }
         p_instance = sync_playwright().start()
         ctx = launch_playwright_context(p_instance, headless=headless)
-        page = ctx.pages[0] if ctx.pages else ctx.new_page()
+        page = setup_low_memory_page(ctx.pages[0] if ctx.pages else ctx.new_page())
         ensure_logged_in(page)
         page.goto(url)
         page.wait_for_load_state("domcontentloaded")
@@ -2141,7 +2162,7 @@ def fetch_disputes_batch_from_tista(filters: dict = None, headless: bool = False
         try:
             p_instance = sync_playwright().start()
             ctx = launch_playwright_context(p_instance, headless=headless)
-            page = ctx.pages[0] if ctx.pages else ctx.new_page()
+            page = setup_low_memory_page(ctx.pages[0] if ctx.pages else ctx.new_page())
             ensure_logged_in(page)
         except Exception as pe:
             print(f"[!] Playwright start note: {pe}")
@@ -3070,7 +3091,7 @@ def perform_tista_login(email=None, password=None):
 
     with sync_playwright() as p:
         ctx = launch_playwright_context(p, headless=headless)
-        page = ctx.pages[0] if ctx.pages else ctx.new_page()
+        page = setup_low_memory_page(ctx.pages[0] if ctx.pages else ctx.new_page())
         page.goto(DISPUTES_URL, wait_until="domcontentloaded")
         time.sleep(1)
 
@@ -3290,7 +3311,7 @@ def parse_google_slides_presentation(slide_url: str):
             print(f"[*] Attempting authenticated Playwright fetch for Google Slides: {export_html_url}")
             with sync_playwright() as p:
                 ctx = launch_playwright_context(p, headless=True)
-                page = ctx.pages[0] if ctx.pages else ctx.new_page()
+                page = setup_low_memory_page(ctx.pages[0] if ctx.pages else ctx.new_page())
                 page.goto(export_html_url, wait_until="domcontentloaded", timeout=15000)
                 page_content = page.content()
                 secs = re.findall(r"<section\b[^>]*>([\s\S]*?)</section>", page_content)
