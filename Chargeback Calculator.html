@@ -2007,6 +2007,7 @@ function refreshCor(){
   const totEl = $('c-total'); if(totEl) totEl.textContent=money(tot);
   let steps = `
     <div class="summary-row"><span>Service price</span><strong>${money(pr)}</strong></div>
+    <div class="summary-row"><span>Pixel range</span><strong>${esc(d.pix || '> 5000')}</strong></div>
     <div class="summary-row"><span>Fault severity</span><strong>${sevKey} (${Math.round(m*100)}%)</strong></div>
     <div class="summary-row"><span>Quantity</span><strong>${q}</strong></div>
   `;
@@ -2054,6 +2055,7 @@ function refreshDel(){
   };
   let steps = `
     <div class="summary-row"><span>${hasOrderLines ? 'Base services total' : 'Service price'}</span><strong>${money(hasOrderLines ? orderLinesSum : pr)}</strong></div>
+    <div class="summary-row"><span>Pixel range</span><strong>${esc(d.pix || '> 5000')}</strong></div>
     <div class="summary-row"><span>Fault severity</span><strong>${sevKey} (${Math.round(r*100)}% Tier)</strong></div>
     <div class="summary-row"><span>Order duration</span><strong>${fmtH(durH)}</strong></div>
     <div class="summary-row"><span>Delay time</span><strong>${fmtH(delH)}</strong></div>
@@ -2760,6 +2762,7 @@ function paneAutoCor(){
         <div class="big">${money(finalTot)}</div>
         <div class="steps">
           <div><span>Selected Files</span><span>${selCount} / ${files.length}</span></div>
+          <div><span>Pixel Range</span><span>${esc(S.corPix || '> 5000')}</span></div>
           <div><span>Service Price</span><span>${uPrice === null ? 'Not in price list' : money(pr)}</span></div>
           <div><span>Severity (${esc(S.corSev)})</span><span>${Math.round(sevMult * 100)}%</span></div>
           <div><span>Quantity</span><span>${selCount}</span></div>
@@ -4492,8 +4495,8 @@ function renderBatchFileItems(d, idx) {
               <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:320px;color:var(--ink);font-weight:600" title="${esc(f.filename)}">${esc(f.filename)}</span>
               <div style="display:flex;gap:3px;flex-wrap:wrap">
                 ${f.services.map(s => `
-                  <span style="font-size:9.5px;font-weight:600;padding:1px 5px;border-radius:3px;background:rgba(43,175,149,0.15);color:var(--accent);border:1px solid rgba(43,175,149,0.3);white-space:nowrap" title="${esc(s.service)} (${esc(s.category)})">
-                    ${esc(s.service)} (${esc(s.category || defaultCat)})
+                  <span style="font-size:9.5px;font-weight:600;padding:1px 5px;border-radius:3px;background:rgba(43,175,149,0.15);color:var(--accent);border:1px solid rgba(43,175,149,0.3);white-space:nowrap" title="${esc(s.service)} (${esc(s.category)}) [${esc(f.dimension || s.dimension || d.pix || '')}]">
+                    ${esc(s.service)} (${esc(s.category || defaultCat)})${(f.dimension || s.dimension || d.pix) ? ` [${esc(f.dimension || s.dimension || d.pix)}]` : ''}
                   </span>
                 `).join('')}
               </div>
@@ -4787,6 +4790,7 @@ function paneBatch(mode = null){
               <th>Contractor</th>
               <th>Service</th>
               <th>Category</th>
+              <th>Pixel Range</th>
               <th>Severity / Tier</th>
               <th class="n">Qty</th>
               <th class="n">Unit Price</th>
@@ -4811,6 +4815,7 @@ function paneBatch(mode = null){
 
               const breakdownItems = Object.values(r.svcBreakdown || {});
               const isMulti = r.hasMultiItem && breakdownItems.length > 1;
+              const curPix = normalizePixelName(d.pix || r.pix || (d.file_details && d.file_details.length && d.file_details[0].dimension) || '> 5000');
 
               return `
               <tr id="bt-row-${item.idx}">
@@ -4863,7 +4868,7 @@ function paneBatch(mode = null){
                   ${isMulti ? `
                     <div style="display:flex;flex-direction:column;gap:5px">
                       ${breakdownItems.map(bItem => {
-                        const dimLabel = (r.hasMultiDimension && bItem.dimension) ? ` (${bItem.dimension})` : '';
+                        const dimLabel = bItem.dimension ? ` (${bItem.dimension})` : '';
                         return `
                         <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px;background:var(--soft);padding:3px 7px;border-radius:4px;border:1px solid var(--line)" title="${esc(bItem.service)} - ${esc(bItem.category)}${dimLabel}: ${bItem.count} files">
                           <span style="font-weight:700;color:var(--ink)">${esc(bItem.category)}<span style="font-size:9.5px;color:var(--muted);font-weight:600">${esc(dimLabel)}</span></span>
@@ -4892,6 +4897,25 @@ function paneBatch(mode = null){
                       ${allCatList.map(c => `<option value="${esc(c)}"${c===curCat?' selected':''}>${esc(c)}</option>`).join('')}
                     </select>
                   `)}
+                </td>
+                <td style="min-width:120px">
+                  ${isMulti ? `
+                    <div style="display:flex;flex-direction:column;gap:5px">
+                      ${breakdownItems.map(bItem => {
+                        const dimVal = bItem.dimension || curPix;
+                        return `
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;font-size:11px;background:var(--soft);padding:3px 7px;border-radius:4px;border:1px solid var(--line)" title="Pixel band: ${esc(dimVal)} (${bItem.count} files)">
+                          <span style="font-weight:700;color:var(--ink);font-family:var(--font-mono)">${esc(dimVal)}</span>
+                          <span style="font-size:10px;color:var(--muted)">${bItem.count}f</span>
+                        </div>
+                        `;
+                      }).join('')}
+                    </div>
+                  ` : `
+                    <select class="bt-row-pix" data-idx="${item.idx}" style="font-size:12px;padding:3px 5px;max-width:115px;border-radius:4px;border:1px solid var(--line);background:var(--bg);font-weight:600;color:var(--ink)" title="Change pixel range">
+                      ${PIX.map(p => `<option value="${esc(p)}"${p===curPix?' selected':''}>${esc(p)}</option>`).join('')}
+                    </select>
+                  `}
                 </td>
                 <td>
                   <select class="bt-row-sev" data-idx="${item.idx}" style="font-size:12px;padding:3px 6px;max-width:130px;border-radius:4px;border:1px solid var(--line);background:var(--bg);font-weight:600">
@@ -5272,11 +5296,12 @@ function exportBatchCSV(){
   const disputes = b.disputes || [];
   if(!disputes.length){ alert('No disputes to export.'); return; }
 
-  const headers = ['Index', 'Order ID', 'Fault at', 'Reason', 'Contractor', 'Service', 'Category', 'Severity/Tier', 'Fault Quantity', 'Unit Price ($)', 'Raw Calculated ($)', 'Final Chargeback ($)', 'Min $2 Applied', 'Order Value ($)'];
+  const headers = ['Index', 'Order ID', 'Fault at', 'Reason', 'Contractor', 'Service', 'Category', 'Pixel Range', 'Severity/Tier', 'Fault Quantity', 'Unit Price ($)', 'Raw Calculated ($)', 'Final Chargeback ($)', 'Min $2 Applied', 'Order Value ($)'];
   const rows = disputes.map((d, i) => {
     const r = calcDisputeChargeback(d);
     const svcStr = r.hasMultiItem ? (r.uniqueSvcsList || []).join('; ') : r.svc;
     const catStr = r.hasMultiItem ? (r.uniqueCatsList || []).join('; ') : r.cat;
+    const pixStr = r.hasMultiItem ? [...new Set(Object.values(r.svcBreakdown || {}).map(b => b.dimension || r.pix))].join('; ') : (d.pix || r.pix || '> 5000');
     return [
       i + 1,
       `"${d.order_id}"`,
@@ -5285,6 +5310,7 @@ function exportBatchCSV(){
       `"${d.contractor}"`,
       `"${svcStr}"`,
       `"${catStr}"`,
+      `"${pixStr}"`,
       `"${r.factorLabel}"`,
       r.qty,
       r.pr.toFixed(2),
@@ -5310,12 +5336,13 @@ function copyBatchSummary(){
   const disputes = b.disputes || [];
   if(!disputes.length){ alert('No disputes to copy.'); return; }
 
-  const headers = ['Order ID', 'Fault at', 'Reason', 'Contractor', 'Service', 'Category', 'Quantity', 'Price', 'Chargeback', 'Order Value'];
+  const headers = ['Order ID', 'Fault at', 'Reason', 'Contractor', 'Service', 'Category', 'Pixel Range', 'Quantity', 'Price', 'Chargeback', 'Order Value'];
   const lines = disputes.map(d => {
     const r = calcDisputeChargeback(d);
     const svcStr = r.hasMultiItem ? (r.uniqueSvcsList || []).join('; ') : r.svc;
     const catStr = r.hasMultiItem ? (r.uniqueCatsList || []).join('; ') : r.cat;
-    return [d.order_id, d.fault_at||'', r.reason, d.contractor, svcStr, catStr, r.qty, '$' + r.pr.toFixed(2), '$' + r.chargeback.toFixed(2), '$' + (r.orderValue || 0).toFixed(2)].join('\t');
+    const pixStr = r.hasMultiItem ? [...new Set(Object.values(r.svcBreakdown || {}).map(b => b.dimension || r.pix))].join('; ') : (d.pix || r.pix || '> 5000');
+    return [d.order_id, d.fault_at||'', r.reason, d.contractor, svcStr, catStr, pixStr, r.qty, '$' + r.pr.toFixed(2), '$' + r.chargeback.toFixed(2), '$' + (r.orderValue || 0).toFixed(2)].join('\t');
   });
 
   const text = headers.join('\t') + '\n' + lines.join('\n');
@@ -5907,6 +5934,25 @@ pane.addEventListener('change',e=>{
     const idx = +e.target.dataset.idx;
     if(S.batch && S.batch.disputes && S.batch.disputes[idx]){
       S.batch.disputes[idx].cat = e.target.value;
+      delete S.batch.disputes[idx].custom_chargeback;
+      save();
+      render();
+    }
+    return;
+  }
+  if(e.target.classList.contains('bt-row-pix')){
+    const idx = +e.target.dataset.idx;
+    if(S.batch && S.batch.disputes && S.batch.disputes[idx]){
+      const newPix = e.target.value;
+      S.batch.disputes[idx].pix = newPix;
+      if(S.batch.disputes[idx].file_details && Array.isArray(S.batch.disputes[idx].file_details)){
+        S.batch.disputes[idx].file_details.forEach(f => {
+          f.dimension = newPix;
+          if(f.services && Array.isArray(f.services)){
+            f.services.forEach(s => { s.dimension = newPix; });
+          }
+        });
+      }
       delete S.batch.disputes[idx].custom_chargeback;
       save();
       render();
