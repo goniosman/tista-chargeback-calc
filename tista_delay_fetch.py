@@ -3927,13 +3927,14 @@ class TistaRequestHandler(SimpleHTTPRequestHandler):
                 pass
 
         if parsed.path in ("/api/import_cookies", "/api/sync_cookies"):
-            cookies = data.get("cookies", [])
+            cookies = data if isinstance(data, list) else data.get("cookies", [])
             if cookies:
                 try:
                     for d in [USER_DATA_DIR, APP_DIR, Path("/data")]:
                         if d.exists():
                             with open(d / "saved_cookies.json", "w", encoding="utf-8") as f:
                                 json.dump(cookies, f, indent=2)
+                    get_tista_http_session(force_refresh=True)
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json; charset=utf-8")
                     self.end_headers()

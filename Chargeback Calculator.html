@@ -2319,7 +2319,10 @@ async function fetchLiveTista(idInputId='au-id', statusId='au-status', autoApply
   showLoading(`Fetching Order #${oid}`, 'Connecting to Tista & retrieving order details...');
   try {
     const res = await fetch(`${API_BASE}/api/fetch?order_id=${oid}`);
-    if(!res.ok) throw new Error('Server returned ' + res.status);
+    if(!res.ok){
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error || ('Server returned ' + res.status));
+    }
     const data = await res.json();
     if(data.error) throw new Error(data.error);
     importAuto(data);
@@ -3030,7 +3033,10 @@ async function fetchQuickCorrectionTab(oid, statusId='cor-quick-status'){
   showLoading(`Fetching Order #${oid}`, 'Connecting to Tista & calculating Correction chargeback...');
   try {
     const res = await fetch(`${API_BASE}/api/fetch?order_id=${oid}`);
-    if(!res.ok) throw new Error('Server returned ' + res.status);
+    if(!res.ok){
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error || ('Server returned ' + res.status));
+    }
     const data = await res.json();
     if(data.error) throw new Error(data.error);
 
@@ -3335,7 +3341,10 @@ async function fetchLiveCorrection(oid, statusId='aucor-status'){
   showLoading(`Fetching Files for #${oid}`, 'Retrieving files and categories from Tista...');
   try {
     const res = await fetch(`${API_BASE}/api/fetch_files?order_id=${oid}`);
-    if(!res.ok) throw new Error('Server returned ' + res.status);
+    if(!res.ok){
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error || ('Server returned ' + res.status));
+    }
     const data = await res.json();
     if(data.error) throw new Error(data.error);
     S.corAutoId = oid;
@@ -5092,7 +5101,10 @@ async function fetchLiveBatchDisputes(customQuery=null){
     const qs = new URLSearchParams(params).toString();
 
     const res = await fetch(`${API_BASE}/api/fetch_disputes?${qs}`);
-    if(!res.ok) throw new Error('Server returned ' + res.status);
+    if(!res.ok){
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error || ('Server returned ' + res.status));
+    }
     const data = await res.json();
     if(data.error) throw new Error(data.error);
 
