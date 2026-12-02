@@ -660,6 +660,51 @@ tfoot td {
   white-space: nowrap;
 }
 
+.bt-clean-svc-select {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  padding: 2px 16px 2px 2px;
+  cursor: pointer;
+  outline: none;
+  max-width: 215px;
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 4px center;
+  transition: background-color .15s, border-color .15s;
+}
+.bt-clean-svc-select:hover, .bt-clean-svc-select:focus {
+  background-color: var(--soft);
+  border-color: var(--line);
+}
+
+.bt-clean-pill-select {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink);
+  background-color: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 3px 20px 3px 8px;
+  cursor: pointer;
+  outline: none;
+  white-space: nowrap;
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 5px center;
+  transition: border-color .15s;
+}
+.bt-clean-pill-select:hover, .bt-clean-pill-select:focus {
+  border-color: var(--primary);
+}
+
 .kpi-row {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
@@ -4856,11 +4901,11 @@ function paneBatch(mode = null){
                       <div style="font-weight:600;color:var(--ink-secondary);margin-top:1px">${r.pctFormatted} · ${r.factorDetail}</div>
                     </div>
                   ` : `
-                    <div style="font-size:10.5px;color:var(--muted);margin-top:2px;font-family:var(--font-mono)">${esc(r.factorDetail || r.factorLabel)}</div>
+                    <div style="margin-top:4px;font-size:10px;font-family:var(--font-mono);color:var(--ink-secondary);background:rgba(59,91,240,0.06);padding:2px 6px;border-radius:4px;border:1px solid rgba(59,91,240,0.16);display:inline-block;font-weight:600">${esc(r.factorDetail || r.factorLabel)}</div>
                   `}
                 </td>
                 <td style="font-weight:500">${esc(d.contractor)}</td>
-                <td style="min-width:180px">
+                <td style="min-width:190px">
                   ${isMulti ? `
                     <div style="display:flex;flex-direction:column;gap:6px">
                       ${breakdownItems.map(bItem => `
@@ -4870,9 +4915,12 @@ function paneBatch(mode = null){
                       `).join('')}
                     </div>
                   ` : `
-                    <select class="bt-row-svc" data-idx="${item.idx}" style="font-size:12px;padding:3px 5px;max-width:170px;border-radius:4px;border:1px solid var(--line);background:var(--bg)">
-                      ${allSvcList.map(s => `<option value="${esc(s)}"${s===curSvc?' selected':''}>${esc(s)}</option>`).join('')}
-                    </select>
+                    <div style="min-height:28px;display:flex;align-items:center;gap:6px">
+                      <span style="color:var(--primary);font-size:11px;flex-shrink:0">●</span>
+                      <select class="bt-row-svc bt-clean-svc-select" data-idx="${item.idx}" title="${esc(curSvc)} (click to change)">
+                        ${allSvcList.map(s => `<option value="${esc(s)}"${s===curSvc?' selected':''}>${esc(s)}</option>`).join('')}
+                      </select>
+                    </div>
                   `}
                 </td>
                 <td style="min-width:110px">
@@ -4887,9 +4935,11 @@ function paneBatch(mode = null){
                       `).join('')}
                     </div>
                   ` : `
-                    <select class="bt-row-cat" data-idx="${item.idx}" style="font-size:12px;padding:3px 5px;max-width:125px;border-radius:4px;border:1px solid var(--line);background:var(--bg)">
-                      ${allCatList.map(c => `<option value="${esc(c)}"${c===curCat?' selected':''}>${esc(c)}</option>`).join('')}
-                    </select>
+                    <div style="min-height:28px;display:flex;align-items:center">
+                      <select class="bt-row-cat bt-clean-pill-select" data-idx="${item.idx}" style="max-width:125px" title="Change category">
+                        ${allCatList.map(c => `<option value="${esc(c)}"${c===curCat?' selected':''}>${esc(c)}</option>`).join('')}
+                      </select>
+                    </div>
                   `}
                 </td>
                 <td class="n" style="min-width:45px;text-align:center">
@@ -4904,12 +4954,14 @@ function paneBatch(mode = null){
                       `).join('')}
                     </div>
                   ` : `
-                    <span style="font-size:11.5px;font-weight:700;font-family:var(--font-mono);padding:2px 8px;border-radius:4px;background:rgba(59,91,240,0.1);color:var(--primary);border:1px solid rgba(59,91,240,0.25)">
-                      ${r.qty}
-                    </span>
+                    <div style="min-height:28px;display:flex;align-items:center;justify-content:center">
+                      <span style="font-size:11px;font-weight:700;font-family:var(--font-mono);padding:2px 7px;border-radius:4px;background:rgba(59,91,240,0.1);color:var(--primary);border:1px solid rgba(59,91,240,0.25);min-width:18px;text-align:center">
+                        ${r.qty}
+                      </span>
+                    </div>
                   `}
                 </td>
-                <td style="min-width:100px">
+                <td style="min-width:105px">
                   ${isMulti ? `
                     <div style="display:flex;flex-direction:column;gap:6px">
                       ${breakdownItems.map(bItem => {
@@ -4924,9 +4976,11 @@ function paneBatch(mode = null){
                       }).join('')}
                     </div>
                   ` : `
-                    <select class="bt-row-pix" data-idx="${item.idx}" style="font-size:12px;padding:3px 5px;max-width:115px;border-radius:4px;border:1px solid var(--line);background:var(--bg);font-weight:600;color:var(--ink)" title="Change pixel range">
-                      ${PIX.map(p => `<option value="${esc(p)}"${p===curPix?' selected':''}>${esc(p)}</option>`).join('')}
-                    </select>
+                    <div style="min-height:28px;display:flex;align-items:center">
+                      <select class="bt-row-pix bt-clean-pill-select" data-idx="${item.idx}" style="font-family:var(--font-mono);max-width:115px" title="Change pixel range">
+                        ${PIX.map(p => `<option value="${esc(p)}"${p===curPix?' selected':''}>${esc(p)}</option>`).join('')}
+                      </select>
+                    </div>
                   `}
                 </td>
                 <td class="n" style="min-width:75px">
@@ -4941,9 +4995,11 @@ function paneBatch(mode = null){
                       `).join('')}
                     </div>
                   ` : `
-                    <span style="font-size:11.5px;font-weight:700;font-family:var(--font-mono);padding:2px 7px;border-radius:4px;background:var(--surface);border:1px solid var(--line);color:var(--ink)">
-                      ${money(r.pr)}
-                    </span>
+                    <div style="min-height:28px;display:flex;align-items:center;justify-content:flex-end">
+                      <span style="font-size:11.5px;font-weight:700;font-family:var(--font-mono);padding:2px 7px;border-radius:4px;background:var(--surface);border:1px solid var(--line);color:var(--ink);white-space:nowrap">
+                        ${money(r.pr)}
+                      </span>
+                    </div>
                   `}
                 </td>
                 <td class="n" style="min-width:85px">
@@ -4958,9 +5014,11 @@ function paneBatch(mode = null){
                       `).join('')}
                     </div>
                   ` : `
-                    <span style="font-size:11.5px;font-weight:700;font-family:var(--font-mono);padding:2px 7px;border-radius:4px;background:var(--surface);border:1px solid var(--line);color:var(--ink)">
-                      ${money(r.rawAmount || r.chargeback)}
-                    </span>
+                    <div style="min-height:28px;display:flex;align-items:center;justify-content:flex-end">
+                      <span style="font-size:11.5px;font-weight:700;font-family:var(--font-mono);padding:2px 7px;border-radius:4px;background:var(--surface);border:1px solid var(--line);color:var(--ink);white-space:nowrap">
+                        ${money(r.rawAmount || r.chargeback)}
+                      </span>
+                    </div>
                   `}
                 </td>
                 <td class="n" style="font-family:var(--font-mono);text-align:right;white-space:nowrap" title="Order Value: Total contractor base rate for order">
