@@ -131,6 +131,44 @@ class CloseDisputeTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("not closed", res)
 
+    def test_skips_closed_revision_and_selects_open_matching_dispute(self):
+        search_html = """
+        <meta name="csrf-token" content="tok">
+        <table><tbody>
+          <tr><td>47560</td><td>#459196</td><td>P1</td><td>QC</td><td>Revision</td><td>N/A</td><td></td><td>2026-11-18</td><td></td><td>1</td><td>Not applicable</td><td>Closed</td></tr>
+          <tr><td>47485</td><td>#459196</td><td>P1</td><td>QC</td><td>Delay</td><td>Vendor</td><td>2.0</td><td>2026-11-17</td><td>01:00:00</td><td>1</td><td>Low</td><td>Closed</td></tr>
+          <tr><td>47492</td><td>#459196</td><td>P1</td><td>QC</td><td>Correction</td><td>Vendor</td><td>0.0</td><td>2026-11-17</td><td></td><td>1</td><td>Medium</td><td>Awaiting res...</td></tr>
+        </tbody></table>
+        """
+
+        class MultiRowFake(FakeTista):
+            def __init__(self):
+                super().__init__([Resp(302, f"{DISPUTES}/47492")])
+                self.posted_urls = []
+
+            def get(self, url, **kw):
+                if "order_disputes?" in url:
+                    return Resp(200, text=search_html, url=url)
+                return super().get(url, **kw)
+
+            def post(self, url, data=None, **kw):
+                self.posted_urls.append(url)
+                return super().post(url, data=data, **kw)
+
+        fake = MultiRowFake()
+        t._ORDER_TO_DISPUTE_CACHE.clear()
+        t.get_tista_http_session = lambda *a, **k: fake
+        ok, res = t.close_dispute_via_direct_http(order_id="#459196", amount=2.0, dispute_reason="Correction")
+        self.assertTrue(ok)
+        self.assertEqual(res["dispute_id"], "47492")
+        self.assertEqual(fake.posted_urls, [f"{DISPUTES}/47492"])
+
+    def test_redirect_to_edit_verifies_actual_status(self):
+        fake = FakeTista([Resp(302, f"{DISPUTES}/123/edit")], edit_status="under_review")
+        ok, res = self.close(fake)
+        self.assertFalse(ok)
+        self.assertNotIn("session expired", res.lower())
+
     def test_batch_close_runs_in_parallel_refreshes_token_once_and_logs(self):
         fake = FakeTista(latency=0.3, valid_token="new", reject_ids={"105"})
         t.get_tista_http_session = lambda *a, **k: fake

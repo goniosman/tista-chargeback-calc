@@ -5046,7 +5046,8 @@ function paneBatch(mode = null){
                 <td style="text-align:center;white-space:nowrap">
                   ${(d.status && (d.status.toLowerCase().includes('close') || d.status.toLowerCase().includes('done'))) ? 
                     `<button class="btn btn-done" id="bt-close-btn-${item.idx}" style="padding:5px 12px;font-size:11.5px;background:#47a9b8;border-color:#47a9b8;color:#fff;font-weight:600;border-radius:6px;cursor:default;" disabled title="Dispute is closed">Dispute Done</button>` : 
-                    `<button class="btn pri" id="bt-close-btn-${item.idx}" data-bt-close="${item.idx}" style="padding:5px 12px;font-size:11.5px;background:#c0392b;border-color:#c0392b;color:#fff;margin-left:0;border-radius:6px;font-weight:600" title="Charge to Vendor & Close on Tista">🔒 Close</button>`
+                    `<button class="btn pri" id="bt-close-btn-${item.idx}" data-bt-close="${item.idx}" style="padding:5px 12px;font-size:11.5px;background:#c0392b;border-color:#c0392b;color:#fff;margin-left:0;border-radius:6px;font-weight:600" title="Charge to Vendor & Close on Tista">🔒 Close</button>
+                     ${d._closeError ? `<div id="bt-close-err-${item.idx}" style="font-size:10px;color:var(--danger);font-weight:600;margin-top:3px;max-width:130px;white-space:normal;line-height:1.2" title="${esc(d._closeError)}">⚠️ ${esc(d._closeError.length > 36 ? d._closeError.slice(0, 34) + '…' : d._closeError)}</div>` : ''}`
                   }
                 </td>
               </tr>`;
@@ -5607,7 +5608,8 @@ async function closeBatchRow(idx){
         dispute_id: cleanDid,
         order_id: d.order_id,
         amount: amt,
-        fault_severity: d.fault_severity || r.sevKey || 'Low'
+        fault_severity: d.fault_severity || r.sevKey || 'Low',
+        dispute_reason: d.dispute_reason || r.reason || ''
       })
     });
     const data = await res.json();
@@ -5615,10 +5617,14 @@ async function closeBatchRow(idx){
 
     d.status = 'Closed';
     d.charge = data.amount || amt;
+    delete d._closeError;
     if(data.dispute_id && /^\d+$/.test(String(data.dispute_id))) {
       d.dispute_id = data.dispute_id;
     }
-    S.batchStatusText = `✓ Successfully charged $${(data.amount || amt).toFixed(2)} to Vendor & closed Order ${d.order_id}!`;
+    const okMsg = `✓ Successfully charged $${(data.amount || amt).toFixed(2)} to Vendor & closed Order ${d.order_id}!`;
+    b.statusText = okMsg;
+    b.statusColor = '#27ae60';
+    S.batchStatusText = okMsg;
     S.batchStatusColor = '#27ae60';
 
     if(btnEl){
@@ -5639,9 +5645,14 @@ async function closeBatchRow(idx){
     save();
     render();
   } catch(err){
+    d._closeError = err.message;
+    b.statusText = '⚠️ ' + d.order_id + ': ' + err.message;
+    b.statusColor = 'var(--danger)';
+    S.batchStatusText = b.statusText;
+    S.batchStatusColor = b.statusColor;
     alert('Error closing dispute: ' + err.message);
     if(statusEl){
-      statusEl.textContent = '⚠️ ' + err.message;
+      statusEl.textContent = b.statusText;
       statusEl.style.color = 'var(--danger)';
     }
     if(btnEl){
@@ -5656,6 +5667,8 @@ async function closeBatchRow(idx){
     if(rowEl){
       rowEl.style.backgroundColor = '';
     }
+    save();
+    render();
   } finally {
     hideTopProgress();
   }
@@ -5663,12 +5676,17 @@ async function closeBatchRow(idx){
 
 async function closeBatchAll(){
   const b = S.batch || { disputes: [] };
-  const disputes = b.disputes || [];
+  const disputes = (b.disputes || []).filter(d => !String(d.dispute_reason || '').toLowerCase().includes('revision'));
   const q = (b.filterQ || '').toLowerCase().trim();
-  const computedList = disputes.map((d, i) => ({ orig: d, idx: i, res: calcDisputeChargeback(d) }));
+  const cFilter = (b.contractorFilter || '').toLowerCase().trim();
+  const rFilter = (b.reasonFilter || '').toLowerCase().trim();
+  const computedList = (b.disputes || []).map((d, i) => ({ orig: d, idx: i, res: calcDisputeChargeback(d) }))
+    .filter(it => !String(it.orig.dispute_reason || '').toLowerCase().includes('revision'));
   const visibleList = computedList.filter(item => {
+    if(cFilter && !(item.orig.contractor || '').toLowerCase().includes(cFilter)) return false;
+    if(rFilter && !(item.orig.dispute_reason || item.res.reason || '').toLowerCase().includes(rFilter)) return false;
     if(!q) return true;
-    const text = [item.orig.order_id, item.orig.contractor, item.orig.dispute_reason, item.orig.service, item.orig.status].join(' ').toLowerCase();
+    const text = [item.orig.order_id, item.orig.dispute_id, item.orig.contractor, item.orig.dispute_reason, item.orig.service, item.orig.status].join(' ').toLowerCase();
     return text.includes(q);
   });
 
@@ -5695,9 +5713,9 @@ async function closeBatchAll(){
 
   const CLOSE_CONCURRENCY = 4;
   let closedCount = 0, failedCount = 0, doneCount = 0;
+  const failedItems = [];
 
-  // Retries only when the request never got an answer (network error). If the server answered,
-  // Tista either closed it or refused it - re-sending would just repeat the charge attempt.
+  // Retries on network errors or transient gateway/timeout 5xx (never repeats a definitive form rejection).
   async function postClose(payload){
     for(let attempt = 0; ; attempt++){
       try {
@@ -5707,11 +5725,15 @@ async function closeBatchAll(){
           body: JSON.stringify(payload)
         });
         const data = await res.json().catch(() => ({ error: 'Server returned ' + res.status }));
-        if(!res.ok || data.error) throw Object.assign(new Error(data.error || 'Failed to close dispute'), { answered: true });
+        if(!res.ok || data.error){
+          const errMsg = data.error || ('Failed to close dispute (HTTP ' + res.status + ')');
+          const definitive = /rejected|no dispute found|dispute id not found|not closed/i.test(errMsg);
+          throw Object.assign(new Error(errMsg), { answered: definitive });
+        }
         return data;
       } catch(err){
         if(err.answered || attempt >= 1) throw err;
-        await new Promise(r => setTimeout(r, 500));
+        await new Promise(r => setTimeout(r, 700));
       }
     }
   }
@@ -5746,11 +5768,13 @@ async function closeBatchAll(){
         dispute_id: cleanDid,
         order_id: curD.order_id,
         amount: amt,
-        fault_severity: curD.fault_severity || curRes.sevKey || 'Low'
+        fault_severity: curD.fault_severity || curRes.sevKey || 'Low',
+        dispute_reason: curD.dispute_reason || curRes.reason || ''
       });
 
       curD.status = 'Closed';
       curD.charge = data.amount || amt;
+      delete curD._closeError;
       if(data.dispute_id && /^\d+$/.test(String(data.dispute_id))) {
         curD.dispute_id = data.dispute_id;
       }
@@ -5773,6 +5797,8 @@ async function closeBatchAll(){
       }
     } catch(err){
       failedCount++;
+      curD._closeError = err.message;
+      failedItems.push(`${curD.order_id}: ${err.message}`);
       console.error('Error closing order ' + curD.order_id, err);
       if(rowBtn){
         rowBtn.disabled = false;
@@ -5805,10 +5831,12 @@ async function closeBatchAll(){
   await Promise.all(workers);
 
   hideTopProgress();
-  S.batchStatusText = failedCount
-    ? `⚠️ Charged & closed ${closedCount} of ${unclosed.length} disputes on Tista. ${failedCount} failed - hover "Error" for the reason.`
-    : `✓ Successfully charged & closed ${closedCount} of ${unclosed.length} disputes on Tista!`;
-  S.batchStatusColor = failedCount ? 'var(--danger)' : '#27ae60';
+  b.statusText = failedCount
+    ? `⚠️ Charged & closed ${closedCount} of ${unclosed.length} disputes. ${failedCount} failed (${failedItems.slice(0, 3).join('; ')}${failedItems.length > 3 ? '...' : ''})`
+    : `✓ Successfully charged & closed all ${closedCount} of ${unclosed.length} disputes on Tista!`;
+  b.statusColor = failedCount ? 'var(--danger)' : '#27ae60';
+  S.batchStatusText = b.statusText;
+  S.batchStatusColor = b.statusColor;
   save();
   render();
 }

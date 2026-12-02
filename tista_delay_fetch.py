@@ -2180,11 +2180,6 @@ def fetch_disputes_batch_from_tista(filters: dict = None, headless: bool = False
     for r in rows:
         raw_oid = re.sub(r"\D", "", r["order_id"])
         d_id = str(r.get("dispute_id") or "").strip()
-        if raw_oid and d_id and d_id.isdigit():
-            _ORDER_TO_DISPUTE_CACHE[raw_oid] = d_id
-            if r.get("status"):
-                _DISPUTE_STATUS_CACHE[d_id] = r.get("status")
-
         qty = int(re.sub(r"\D", "", r["fault_quantity"]) or 1)
         reason_name = r["dispute_reason"] or "Correction"
 
@@ -2192,6 +2187,9 @@ def fetch_disputes_batch_from_tista(filters: dict = None, headless: bool = False
         if "revision" in reason_name.lower():
             print(f"[*] Skipping Revision dispute #{r.get('dispute_id')} (No chargeback for revision)")
             continue
+
+        if raw_oid and d_id and d_id.isdigit():
+            _cache_order_dispute(raw_oid, d_id, reason_name, r.get("status", ""))
 
         cached_corr = DATA_DIR / f"tista_correction_{raw_oid}.json"
         if not cached_corr.exists():
@@ -2600,6 +2598,77 @@ def get_cached_csrf_token(session=None, force_refresh: bool = False, failed_toke
             return _CACHED_CSRF_TOKEN
         return _fetch_csrf_token(session)
 
+def _normalize_reason_key(reason_text: str) -> str:
+    r = str(reason_text or "").strip().lower()
+    if not r:
+        return ""
+    if "revision" in r:
+        return "revision"
+    if "delay" in r:
+        return "delay"
+    if "quality" in r:
+        return "quality"
+    if "technical" in r:
+        return "technical_fault"
+    if "correction" in r:
+        return "correction"
+    return r
+
+
+def _is_closed_status(status_text: str) -> bool:
+    st = str(status_text or "").strip().lower()
+    return ("close" in st) or ("done" in st)
+
+
+def _cache_order_dispute(raw_oid: str, d_id: str, reason_text: str = "", status_text: str = ""):
+    """Caches order_id -> dispute_id without letting Revision/Closed disputes shadow open chargeable ones."""
+    if not raw_oid or not d_id or not str(d_id).isdigit():
+        return
+    d_id = str(d_id).strip()
+    if status_text:
+        _DISPUTE_STATUS_CACHE[d_id] = status_text
+
+    rk = _normalize_reason_key(reason_text)
+    if rk == "revision":
+        return
+
+    if rk:
+        key_r = f"{raw_oid}:{rk}"
+        prev_r = _ORDER_TO_DISPUTE_CACHE.get(key_r)
+        if not prev_r or (_is_closed_status(_DISPUTE_STATUS_CACHE.get(prev_r, "")) and not _is_closed_status(status_text)):
+            _ORDER_TO_DISPUTE_CACHE[key_r] = d_id
+
+    prev = _ORDER_TO_DISPUTE_CACHE.get(raw_oid)
+    if not prev or (_is_closed_status(_DISPUTE_STATUS_CACHE.get(prev, "")) and not _is_closed_status(status_text)):
+        _ORDER_TO_DISPUTE_CACHE[raw_oid] = d_id
+
+
+def _clone_http_session(session):
+    """Returns a per-call requests.Session copy so concurrent POSTs never race on Set-Cookie."""
+    if session is None or not hasattr(session, "cookies") or requests is None:
+        return session
+    try:
+        cloned = requests.Session()
+        cloned.headers.update(session.headers)
+        for c in session.cookies:
+            cloned.cookies.set(c.name, c.value, domain=c.domain, path=c.path)
+        return cloned
+    except Exception:
+        return session
+
+
+def _auto_relogin_http():
+    """Attempts fast HTTP re-login using TISTA_EMAIL/TISTA_PASSWORD if configured."""
+    email = os.environ.get("TISTA_EMAIL")
+    password = os.environ.get("TISTA_PASSWORD")
+    if not email or not password:
+        return None
+    with _SESSION_LOCK:
+        if login_tista_direct_http(email, password):
+            return get_tista_http_session(force_refresh=True)
+    return None
+
+
 def _fetch_csrf_token(session=None):
     global _CACHED_CSRF_TOKEN
     s = session or get_tista_http_session()
@@ -2611,15 +2680,14 @@ def _fetch_csrf_token(session=None):
             if m:
                 _CACHED_CSRF_TOKEN = m.group(1)
 
-            # Pre-cache all visible disputes
+            # Pre-cache all visible non-revision disputes
             for tr in re.findall(r'<tr[^>]*>(.*?)</tr>', html, re.DOTALL):
                 tds = [re.sub(r'<[^>]+>', '', td).strip() for td in re.findall(r'<td[^>]*>(.*?)</td>', tr, re.DOTALL)]
                 if len(tds) >= 12 and tds[0].isdigit():
                     d_id = tds[0]
                     o_id = re.sub(r"\D", "", tds[1])
                     if o_id:
-                        _ORDER_TO_DISPUTE_CACHE[o_id] = d_id
-                    _DISPUTE_STATUS_CACHE[d_id] = tds[11]
+                        _cache_order_dispute(o_id, d_id, tds[4], tds[11])
     except Exception as e:
         print(f"[!] Error pre-fetching CSRF & dispute cache: {e}")
 
@@ -2634,7 +2702,7 @@ def prepopulate_dispute_cache(session=None):
     except Exception as e:
         print(f"[!] Pre-warming dispute cache note: {e}")
 
-def close_dispute_via_direct_http(dispute_id: str = None, order_id: str = None, amount: float = 2.0, comment: str = None, fault_severity: str = None):
+def close_dispute_via_direct_http(dispute_id: str = None, order_id: str = None, amount: float = 2.0, comment: str = None, fault_severity: str = None, dispute_reason: str = None):
     """
     Submits dispute closure via pure HTTP requests with zero browser launch overhead.
     Takes ~0.4 - 0.8 seconds total.
@@ -2645,23 +2713,29 @@ def close_dispute_via_direct_http(dispute_id: str = None, order_id: str = None, 
         clean_did = ""
     raw_oid = re.sub(r"\D", "", str(order_id or ""))
     charge_amt = round(max(2.0, float(amount or 2.0)), 2)
+    req_reason = _normalize_reason_key(dispute_reason)
 
-    s = get_tista_http_session()
-    if not s:
+    base_sess = get_tista_http_session()
+    if not base_sess:
         return False, "HTTP session not available"
+    s = _clone_http_session(base_sess)
 
-    # 1. Resolve dispute_id from cache if missing
-    if not clean_did and raw_oid and raw_oid in _ORDER_TO_DISPUTE_CACHE:
-        clean_did = _ORDER_TO_DISPUTE_CACHE[raw_oid]
-        print(f"[*] [Fast HTTP] Using cached Dispute ID #{clean_did} for Order #{raw_oid}")
+    # 1. Resolve dispute_id from cache if missing (preferring reason-specific unclosed cache)
+    if not clean_did and raw_oid:
+        if req_reason and f"{raw_oid}:{req_reason}" in _ORDER_TO_DISPUTE_CACHE:
+            clean_did = _ORDER_TO_DISPUTE_CACHE[f"{raw_oid}:{req_reason}"]
+            print(f"[*] [Fast HTTP] Using cached Dispute ID #{clean_did} for Order #{raw_oid} ({req_reason})")
+        elif not req_reason and raw_oid in _ORDER_TO_DISPUTE_CACHE:
+            clean_did = _ORDER_TO_DISPUTE_CACHE[raw_oid]
+            print(f"[*] [Fast HTTP] Using cached Dispute ID #{clean_did} for Order #{raw_oid}")
 
     # 2. If the in-memory cache says closed, confirm with Tista before skipping the update
     #    (the cache can be stale if the dispute was reopened).
-    if clean_did and "close" in str(_DISPUTE_STATUS_CACHE.get(clean_did, "")).lower():
+    if clean_did and _is_closed_status(_DISPUTE_STATUS_CACHE.get(clean_did, "")):
         live_status = read_dispute_status(s, clean_did)
-        if live_status != "closed":
-            _DISPUTE_STATUS_CACHE.pop(clean_did, None)
-        else:
+        if live_status is None:
+            live_status = read_dispute_status(s, clean_did)
+        if live_status == "closed":
             print(f"[✓] [Fast HTTP] Dispute #{clean_did} is already closed on Tista.")
             return True, {
                 "success": True,
@@ -2671,46 +2745,74 @@ def close_dispute_via_direct_http(dispute_id: str = None, order_id: str = None, 
                 "status": "Closed",
                 "message": f"Dispute #{clean_did} is already closed on Tista."
             }
+        elif live_status is not None:
+            _DISPUTE_STATUS_CACHE.pop(clean_did, None)
+        else:
+            # Could not read status (session may have expired); clear cache so Step 3 searches cleanly if needed.
+            _DISPUTE_STATUS_CACHE.pop(clean_did, None)
 
-    # 3. If dispute_id still unknown, do ONE fast search
+    # 3. If dispute_id still unknown, search Tista and select the best matching unclosed non-Revision dispute
     if not clean_did and raw_oid:
-        try:
-            search_url = f"{BASE_URL}/manage/vendors/1/order_disputes?q[fulfillment_order_order_name_cont]={raw_oid}"
-            resp = s.get(search_url, timeout=8)
-            if resp.status_code == 200:
-                html = resp.text
-                global _CACHED_CSRF_TOKEN
-                if not _CACHED_CSRF_TOKEN:
-                    m_csrf = re.search(r'<meta[^>]+name="csrf-token"[^>]+content="([^"]+)"', html) or re.search(r'<meta[^>]+content="([^"]+)"[^>]+name="csrf-token"', html)
-                    if m_csrf:
-                        _CACHED_CSRF_TOKEN = m_csrf.group(1)
+        search_urls = [
+            f"{BASE_URL}/manage/vendors/1/order_disputes?q[fulfillment_order_order_name_cont]={raw_oid}",
+            f"{BASE_URL}/manage/vendors/1/order_disputes?q[id_or_fulfillment_order_order_name_eq]=%23{raw_oid}",
+        ]
+        relogin_tried = False
+        candidates = []
+        for s_url in search_urls:
+            try:
+                resp = s.get(s_url, timeout=10)
+                if "sign_in" in getattr(resp, "url", "") and not relogin_tried:
+                    relogin_tried = True
+                    new_s = _auto_relogin_http()
+                    if new_s:
+                        s = _clone_http_session(new_s)
+                        resp = s.get(s_url, timeout=10)
+                if resp.status_code == 200 and "sign_in" not in getattr(resp, "url", ""):
+                    html = resp.text
+                    global _CACHED_CSRF_TOKEN
+                    if not _CACHED_CSRF_TOKEN:
+                        m_csrf = re.search(r'<meta[^>]+name="csrf-token"[^>]+content="([^"]+)"', html) or re.search(r'<meta[^>]+content="([^"]+)"[^>]+name="csrf-token"', html)
+                        if m_csrf:
+                            _CACHED_CSRF_TOKEN = m_csrf.group(1)
 
-                for tr in re.findall(r'<tr[^>]*>(.*?)</tr>', html, re.DOTALL):
-                    tds = [re.sub(r'<[^>]+>', '', td).strip() for td in re.findall(r'<td[^>]*>(.*?)</td>', tr, re.DOTALL)]
-                    if tds and len(tds) >= 2 and tds[0].strip().isdigit():
-                        cand_did = tds[0].strip()
-                        cand_oid = re.sub(r"\D", "", tds[1])
-                        if not raw_oid or cand_oid == raw_oid:
-                            clean_did = cand_did
-                            _ORDER_TO_DISPUTE_CACHE[raw_oid] = clean_did
-                            status_cand = tds[11].strip() if len(tds) >= 12 else ""
-                            if status_cand:
-                                _DISPUTE_STATUS_CACHE[clean_did] = status_cand
-                            if "close" in status_cand.lower() or "done" in status_cand.lower():
-                                return True, {
-                                    "success": True,
-                                    "dispute_id": clean_did,
-                                    "order_id": order_id or f"#{raw_oid}",
-                                    "amount": charge_amt,
-                                    "status": "Closed",
-                                    "message": f"Dispute #{clean_did} for Order #{raw_oid} is already closed on Tista."
-                                }
-                            break
-        except Exception as se:
-            print(f"[!] Fast HTTP search note: {se}")
+                    for tr in re.findall(r'<tr[^>]*>(.*?)</tr>', html, re.DOTALL):
+                        tds = [re.sub(r'<[^>]+>', '', td).strip() for td in re.findall(r'<td[^>]*>(.*?)</td>', tr, re.DOTALL)]
+                        if tds and len(tds) >= 2 and tds[0].strip().isdigit():
+                            cand_did = tds[0].strip()
+                            cand_oid = re.sub(r"\D", "", tds[1])
+                            if not raw_oid or cand_oid == raw_oid:
+                                row_reason_raw = tds[4].strip() if len(tds) > 4 else ""
+                                row_rk = _normalize_reason_key(row_reason_raw)
+                                status_cand = tds[11].strip() if len(tds) >= 12 else ""
+                                _cache_order_dispute(raw_oid, cand_did, row_reason_raw, status_cand)
+                                if row_rk == "revision" and req_reason != "revision":
+                                    continue
+                                is_closed_row = _is_closed_status(status_cand)
+                                reason_matches = (not req_reason) or (row_rk == req_reason)
+                                # Lower score = higher priority: open+matching (0) < open+other (1) < closed+matching (2) < closed+other (3)
+                                score = (2 if is_closed_row else 0) + (0 if reason_matches else 1)
+                                candidates.append((score, cand_did, status_cand, row_reason_raw))
+                    if candidates:
+                        break
+            except Exception as se:
+                print(f"[!] Fast HTTP search note: {se}")
+
+        if candidates:
+            candidates.sort(key=lambda x: x[0])
+            _, clean_did, status_cand, matched_reason = candidates[0]
+            if _is_closed_status(status_cand):
+                return True, {
+                    "success": True,
+                    "dispute_id": clean_did,
+                    "order_id": order_id or f"#{raw_oid}",
+                    "amount": charge_amt,
+                    "status": "Closed",
+                    "message": f"Dispute #{clean_did} for Order #{raw_oid} is already closed on Tista."
+                }
 
     if not clean_did:
-        return False, f"Dispute ID not found for Order #{raw_oid or order_id}"
+        return False, f"No dispute found on Tista for Order #{raw_oid or order_id}"
 
     # 4. Get session CSRF token (instant if cached)
     csrf_token = get_cached_csrf_token(s)
@@ -2793,6 +2895,32 @@ def close_dispute_via_direct_http(dispute_id: str = None, order_id: str = None, 
                 form_data["authenticity_token"] = fresh_csrf
                 headers["X-CSRF-Token"] = fresh_csrf
                 post_resp = _post(form_data)
+            # If still 422 on real Tista (e.g. per-form authenticity_token), read token from /edit page
+            if post_resp.status_code == 422 and hasattr(s, "cookies"):
+                try:
+                    r_ed = s.get(f"{BASE_URL}/manage/vendors/1/order_disputes/{clean_did}/edit", timeout=8)
+                    if r_ed.status_code == 200:
+                        m_tok = re.search(r'name="authenticity_token"\s+value="([^"]+)"', r_ed.text)
+                        m_meta = re.search(r'<meta[^>]+name="csrf-token"[^>]+content="([^"]+)"', r_ed.text)
+                        if m_tok or m_meta:
+                            form_tok = m_tok.group(1) if m_tok else m_meta.group(1)
+                            hdr_tok = m_meta.group(1) if m_meta else form_tok
+                            form_data["authenticity_token"] = form_tok
+                            headers["X-CSRF-Token"] = hdr_tok
+                            post_resp = _post(form_data)
+                except Exception:
+                    pass
+
+        # 302 to sign_in: attempt automatic HTTP re-login if credentials exist, then retry once
+        if post_resp.status_code in (301, 302, 303) and "sign_in" in post_resp.headers.get("Location", ""):
+            new_s = _auto_relogin_http()
+            if new_s:
+                s = _clone_http_session(new_s)
+                fresh_csrf = get_cached_csrf_token(s, force_refresh=True)
+                if fresh_csrf:
+                    form_data["authenticity_token"] = fresh_csrf
+                    headers["X-CSRF-Token"] = fresh_csrf
+                post_resp = _post(form_data)
 
         # 5xx = server error: retry once without the optional fields (severity, comment).
         if post_resp.status_code >= 500:
@@ -2804,7 +2932,24 @@ def close_dispute_via_direct_http(dispute_id: str = None, order_id: str = None, 
         elapsed = time.time() - t0
         if not _saved(post_resp):
             if post_resp.status_code in (301, 302, 303):
-                reason = "Tista session expired - please log in again"
+                loc = post_resp.headers.get("Location", "")
+                if "/edit" in loc and "sign_in" not in loc:
+                    # Check if Tista actually closed it despite redirecting to /edit
+                    if read_dispute_status(s, clean_did) == "closed":
+                        _DISPUTE_STATUS_CACHE[clean_did] = "Closed"
+                        return True, {
+                            "success": True,
+                            "dispute_id": clean_did,
+                            "order_id": order_id or f"#{raw_oid}",
+                            "amount": charge_amt,
+                            "status": "Closed",
+                            "verified": True,
+                            "elapsed_seconds": round(elapsed, 3),
+                            "message": f"Successfully charged ${charge_amt:.2f} to Vendor and closed dispute #{clean_did} ({elapsed:.2f}s)."
+                        }
+                    reason = "Tista redirected back to edit page without closing"
+                else:
+                    reason = "Tista session expired - please log in again"
             elif post_resp.status_code == 200:
                 errs = re.findall(r'class="[^"]*(?:invalid-feedback|error|alert-danger)[^"]*"[^>]*>([^<]{3,200})<', post_resp.text)
                 reason = "Tista rejected the update" + (f": {html_unescape(errs[0].strip())}" if errs else " (form returned with errors)")
@@ -2884,7 +3029,7 @@ def read_dispute_status(session, dispute_id: str):
     except Exception:
         return None
 
-def close_dispute_on_tista(dispute_id: str = None, order_id: str = None, amount: float = 2.0, comment: str = None, fault_severity: str = None, headless: bool = False):
+def close_dispute_on_tista(dispute_id: str = None, order_id: str = None, amount: float = 2.0, comment: str = None, fault_severity: str = None, headless: bool = False, dispute_reason: str = None):
     """
     Charges the specified amount to vendor and closes the dispute on Tista.
     Uses ultra-fast direct HTTP session (completes in ~0.4 - 0.8s with zero browser launch overhead).
@@ -2896,7 +3041,8 @@ def close_dispute_on_tista(dispute_id: str = None, order_id: str = None, amount:
             order_id=order_id,
             amount=amount,
             comment=comment,
-            fault_severity=fault_severity
+            fault_severity=fault_severity,
+            dispute_reason=dispute_reason
         )
     except Exception as e:
         ok, res = False, str(e)
@@ -2961,6 +3107,7 @@ def batch_close_disputes_on_tista(items: list, headless: bool = False):
             amount=float(it.get("amount") or 2.0),
             comment=it.get("comment") or "",
             fault_severity=it.get("fault_severity") or None,
+            dispute_reason=it.get("dispute_reason") or None,
         )
         if r.get("error"):
             r = {**r, "success": False}
@@ -3891,9 +4038,10 @@ class TistaRequestHandler(SimpleHTTPRequestHandler):
             amount = float(qs.get("amount", [2.0])[0] or 2.0)
             comment = qs.get("comment", [""])[0]
             fault_severity = qs.get("fault_severity", [""])[0] or None
-            print(f"\n[API] Received close_dispute request: order_id={order_id}, dispute_id={dispute_id}, amount={amount}, fault_severity={fault_severity}")
+            dispute_reason = qs.get("dispute_reason", [""])[0] or None
+            print(f"\n[API] Received close_dispute request: order_id={order_id}, dispute_id={dispute_id}, amount={amount}, fault_severity={fault_severity}, reason={dispute_reason}")
             try:
-                res = close_dispute_on_tista(dispute_id=dispute_id, order_id=order_id, amount=amount, comment=comment, fault_severity=fault_severity, headless=DEFAULT_HEADLESS)
+                res = close_dispute_on_tista(dispute_id=dispute_id, order_id=order_id, amount=amount, comment=comment, fault_severity=fault_severity, headless=DEFAULT_HEADLESS, dispute_reason=dispute_reason)
                 self.send_response(502 if res.get("error") else 200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.end_headers()
@@ -4007,9 +4155,10 @@ class TistaRequestHandler(SimpleHTTPRequestHandler):
             amount = float(data.get("amount", 2.0) or 2.0)
             comment = data.get("comment", "")
             fault_severity = data.get("fault_severity") or None
-            print(f"\n[API POST] Close dispute: order_id={order_id}, dispute_id={dispute_id}, amount={amount}, fault_severity={fault_severity}")
+            dispute_reason = data.get("dispute_reason") or None
+            print(f"\n[API POST] Close dispute: order_id={order_id}, dispute_id={dispute_id}, amount={amount}, fault_severity={fault_severity}, reason={dispute_reason}")
             try:
-                res = close_dispute_on_tista(dispute_id=dispute_id, order_id=order_id, amount=amount, comment=comment, fault_severity=fault_severity, headless=DEFAULT_HEADLESS)
+                res = close_dispute_on_tista(dispute_id=dispute_id, order_id=order_id, amount=amount, comment=comment, fault_severity=fault_severity, headless=DEFAULT_HEADLESS, dispute_reason=dispute_reason)
                 self.send_response(502 if res.get("error") else 200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.end_headers()
