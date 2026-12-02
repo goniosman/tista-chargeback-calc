@@ -169,6 +169,46 @@ class CloseDisputeTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertNotIn("session expired", res.lower())
 
+    def test_same_order_multiple_contractors_matches_exact_contractor(self):
+        search_html = """
+        <meta name="csrf-token" content="tok">
+        <table><tbody>
+          <tr><td>47592</td><td>#459358</td><td>Cutout Edge</td><td>QC</td><td>Quality</td><td>Vendor</td><td>0.0</td><td>2026-12-02</td><td></td><td>54</td><td>Low</td><td>Awaiting res...</td></tr>
+          <tr><td>47590</td><td>#459358</td><td>Edgebo</td><td>QC</td><td>Quality</td><td>Vendor</td><td>0.0</td><td>2026-12-02</td><td></td><td>1</td><td>Low</td><td>Awaiting res...</td></tr>
+        </tbody></table>
+        """
+
+        class MultiContractorFake(FakeTista):
+            def __init__(self):
+                super().__init__()
+                self.posted = []
+
+            def get(self, url, **kw):
+                if "order_disputes?" in url:
+                    return Resp(200, text=search_html, url=url)
+                return super().get(url, **kw)
+
+            def post(self, url, data=None, **kw):
+                self.posted.append((url, data["order_dispute[charge_to_vendor]"]))
+                did = url.rstrip("/").split("/")[-1]
+                return Resp(302, f"{DISPUTES}/{did}")
+
+        fake = MultiContractorFake()
+        t._ORDER_TO_DISPUTE_CACHE.clear()
+        t.get_tista_http_session = lambda *a, **k: fake
+
+        ok1, res1 = t.close_dispute_via_direct_http(order_id="#459358", amount=2.0, dispute_reason="Quality", contractor="Edgebo")
+        ok2, res2 = t.close_dispute_via_direct_http(order_id="#459358", amount=25.60, dispute_reason="Quality", contractor="Cutout Edge")
+
+        self.assertTrue(ok1)
+        self.assertTrue(ok2)
+        self.assertEqual(res1["dispute_id"], "47590")
+        self.assertEqual(res2["dispute_id"], "47592")
+        self.assertEqual(fake.posted, [
+            (f"{DISPUTES}/47590", "2.00"),
+            (f"{DISPUTES}/47592", "25.60"),
+        ])
+
     def test_batch_close_runs_in_parallel_refreshes_token_once_and_logs(self):
         fake = FakeTista(latency=0.3, valid_token="new", reject_ids={"105"})
         t.get_tista_http_session = lambda *a, **k: fake

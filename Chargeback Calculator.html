@@ -5530,7 +5530,8 @@ async function closeDisputeLive(orderId, disputeId, amount, statusId, btnId, fau
         order_id: cleanOid,
         dispute_id: cleanDid,
         amount: amt,
-        fault_severity: faultSeverity || undefined
+        fault_severity: faultSeverity || undefined,
+        contractor: (S.cor && S.cor.contractor) || ''
       })
     });
     const data = await res.json();
@@ -5540,7 +5541,8 @@ async function closeDisputeLive(orderId, disputeId, amount, statusId, btnId, fau
       statusEl.style.color = '#27ae60';
     }
     if(S.batch && S.batch.disputes){
-      const match = S.batch.disputes.find(x => (cleanDid && x.dispute_id === cleanDid) || (cleanOid && x.order_id && x.order_id.includes(cleanOid)));
+      const corC = String((S.cor && S.cor.contractor) || '').trim().toLowerCase();
+      const match = S.batch.disputes.find(x => (cleanDid && x.dispute_id === cleanDid) || (cleanOid && x.order_id && x.order_id.includes(cleanOid) && (!corC || String(x.contractor||'').trim().toLowerCase() === corC)));
       if(match){
         match.status = 'Closed';
         match.charge = data.amount;
@@ -5609,7 +5611,8 @@ async function closeBatchRow(idx){
         order_id: d.order_id,
         amount: amt,
         fault_severity: d.fault_severity || r.sevKey || 'Low',
-        dispute_reason: d.dispute_reason || r.reason || ''
+        dispute_reason: d.dispute_reason || r.reason || '',
+        contractor: d.contractor || ''
       })
     });
     const data = await res.json();
@@ -5769,7 +5772,8 @@ async function closeBatchAll(){
         order_id: curD.order_id,
         amount: amt,
         fault_severity: curD.fault_severity || curRes.sevKey || 'Low',
-        dispute_reason: curD.dispute_reason || curRes.reason || ''
+        dispute_reason: curD.dispute_reason || curRes.reason || '',
+        contractor: curD.contractor || ''
       });
 
       curD.status = 'Closed';

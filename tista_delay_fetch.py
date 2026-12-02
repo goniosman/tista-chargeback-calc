@@ -2189,7 +2189,7 @@ def fetch_disputes_batch_from_tista(filters: dict = None, headless: bool = False
             continue
 
         if raw_oid and d_id and d_id.isdigit():
-            _cache_order_dispute(raw_oid, d_id, reason_name, r.get("status", ""))
+            _cache_order_dispute(raw_oid, d_id, reason_name, r.get("status", ""), r.get("dispute_location", ""))
 
         cached_corr = DATA_DIR / f"tista_correction_{raw_oid}.json"
         if not cached_corr.exists():
@@ -2620,8 +2620,47 @@ def _is_closed_status(status_text: str) -> bool:
     return ("close" in st) or ("done" in st)
 
 
-def _cache_order_dispute(raw_oid: str, d_id: str, reason_text: str = "", status_text: str = ""):
-    """Caches order_id -> dispute_id without letting Revision/Closed disputes shadow open chargeable ones."""
+def _normalize_contractor_key(contractor_text: str) -> str:
+    c = str(contractor_text or "").strip().lower()
+    if not c:
+        return ""
+    if c in LOCATION_ID_MAP and LOCATION_ID_MAP[c]:
+        return LOCATION_ID_MAP[c]
+    # Try without parenthetical code or spaces (e.g. "Clipping Pix" -> "clippingpix", "Perfect Pixel (GB2)" -> "46")
+    compact = re.sub(r"[^a-z0-9]", "", c)
+    for k, v in LOCATION_ID_MAP.items():
+        if v and re.sub(r"[^a-z0-9]", "", k) == compact:
+            return v
+    m_paren = re.search(r"\(([^)]+)\)", c)
+    if m_paren:
+        inner = m_paren.group(1).strip().lower()
+        if inner in ("p1",):
+            return "48"
+        if inner in ("p2",):
+            return "47"
+        if inner in ("gb2",):
+            return "46"
+    return compact or c
+
+
+def _contractor_match(req_contractor: str, row_contractor: str) -> bool:
+    if not req_contractor:
+        return True
+    if not row_contractor:
+        return False
+    k1 = _normalize_contractor_key(req_contractor)
+    k2 = _normalize_contractor_key(row_contractor)
+    if k1 == k2:
+        return True
+    c1 = re.sub(r"[^a-z0-9]", "", req_contractor.lower())
+    c2 = re.sub(r"[^a-z0-9]", "", row_contractor.lower())
+    if c1 and c2 and (c1 == c2 or (len(c1) >= 4 and len(c2) >= 4 and (c1 in c2 or c2 in c1))):
+        return True
+    return False
+
+
+def _cache_order_dispute(raw_oid: str, d_id: str, reason_text: str = "", status_text: str = "", contractor_text: str = ""):
+    """Caches order_id -> dispute_id without letting Revision/Closed or different-contractor disputes shadow open ones."""
     if not raw_oid or not d_id or not str(d_id).isdigit():
         return
     d_id = str(d_id).strip()
@@ -2631,6 +2670,16 @@ def _cache_order_dispute(raw_oid: str, d_id: str, reason_text: str = "", status_
     rk = _normalize_reason_key(reason_text)
     if rk == "revision":
         return
+
+    ck = _normalize_contractor_key(contractor_text)
+    if ck:
+        keys = [f"{raw_oid}|{ck}"]
+        if rk:
+            keys.append(f"{raw_oid}:{rk}|{ck}")
+        for k_c in keys:
+            prev_c = _ORDER_TO_DISPUTE_CACHE.get(k_c)
+            if not prev_c or (_is_closed_status(_DISPUTE_STATUS_CACHE.get(prev_c, "")) and not _is_closed_status(status_text)):
+                _ORDER_TO_DISPUTE_CACHE[k_c] = d_id
 
     if rk:
         key_r = f"{raw_oid}:{rk}"
@@ -2687,7 +2736,7 @@ def _fetch_csrf_token(session=None):
                     d_id = tds[0]
                     o_id = re.sub(r"\D", "", tds[1])
                     if o_id:
-                        _cache_order_dispute(o_id, d_id, tds[4], tds[11])
+                        _cache_order_dispute(o_id, d_id, tds[4], tds[11], tds[2])
     except Exception as e:
         print(f"[!] Error pre-fetching CSRF & dispute cache: {e}")
 
@@ -2702,7 +2751,7 @@ def prepopulate_dispute_cache(session=None):
     except Exception as e:
         print(f"[!] Pre-warming dispute cache note: {e}")
 
-def close_dispute_via_direct_http(dispute_id: str = None, order_id: str = None, amount: float = 2.0, comment: str = None, fault_severity: str = None, dispute_reason: str = None):
+def close_dispute_via_direct_http(dispute_id: str = None, order_id: str = None, amount: float = 2.0, comment: str = None, fault_severity: str = None, dispute_reason: str = None, contractor: str = None):
     """
     Submits dispute closure via pure HTTP requests with zero browser launch overhead.
     Takes ~0.4 - 0.8 seconds total.
@@ -2714,20 +2763,30 @@ def close_dispute_via_direct_http(dispute_id: str = None, order_id: str = None, 
     raw_oid = re.sub(r"\D", "", str(order_id or ""))
     charge_amt = round(max(2.0, float(amount or 2.0)), 2)
     req_reason = _normalize_reason_key(dispute_reason)
+    req_contractor = str(contractor or "").strip()
+    req_ck = _normalize_contractor_key(req_contractor)
 
     base_sess = get_tista_http_session()
     if not base_sess:
         return False, "HTTP session not available"
     s = _clone_http_session(base_sess)
 
-    # 1. Resolve dispute_id from cache if missing (preferring reason-specific unclosed cache)
+    # 1. Resolve dispute_id from cache if missing (strictly contractor-aware when contractor is given)
     if not clean_did and raw_oid:
-        if req_reason and f"{raw_oid}:{req_reason}" in _ORDER_TO_DISPUTE_CACHE:
-            clean_did = _ORDER_TO_DISPUTE_CACHE[f"{raw_oid}:{req_reason}"]
-            print(f"[*] [Fast HTTP] Using cached Dispute ID #{clean_did} for Order #{raw_oid} ({req_reason})")
-        elif not req_reason and raw_oid in _ORDER_TO_DISPUTE_CACHE:
-            clean_did = _ORDER_TO_DISPUTE_CACHE[raw_oid]
-            print(f"[*] [Fast HTTP] Using cached Dispute ID #{clean_did} for Order #{raw_oid}")
+        if req_ck:
+            if req_reason and f"{raw_oid}:{req_reason}|{req_ck}" in _ORDER_TO_DISPUTE_CACHE:
+                clean_did = _ORDER_TO_DISPUTE_CACHE[f"{raw_oid}:{req_reason}|{req_ck}"]
+                print(f"[*] [Fast HTTP] Using cached Dispute ID #{clean_did} for Order #{raw_oid} ({req_contractor}, {req_reason})")
+            elif not req_reason and f"{raw_oid}|{req_ck}" in _ORDER_TO_DISPUTE_CACHE:
+                clean_did = _ORDER_TO_DISPUTE_CACHE[f"{raw_oid}|{req_ck}"]
+                print(f"[*] [Fast HTTP] Using cached Dispute ID #{clean_did} for Order #{raw_oid} ({req_contractor})")
+        else:
+            if req_reason and f"{raw_oid}:{req_reason}" in _ORDER_TO_DISPUTE_CACHE:
+                clean_did = _ORDER_TO_DISPUTE_CACHE[f"{raw_oid}:{req_reason}"]
+                print(f"[*] [Fast HTTP] Using cached Dispute ID #{clean_did} for Order #{raw_oid} ({req_reason})")
+            elif not req_reason and raw_oid in _ORDER_TO_DISPUTE_CACHE:
+                clean_did = _ORDER_TO_DISPUTE_CACHE[raw_oid]
+                print(f"[*] [Fast HTTP] Using cached Dispute ID #{clean_did} for Order #{raw_oid}")
 
     # 2. If the in-memory cache says closed, confirm with Tista before skipping the update
     #    (the cache can be stale if the dispute was reopened).
@@ -2782,11 +2841,14 @@ def close_dispute_via_direct_http(dispute_id: str = None, order_id: str = None, 
                             cand_did = tds[0].strip()
                             cand_oid = re.sub(r"\D", "", tds[1])
                             if not raw_oid or cand_oid == raw_oid:
+                                row_contractor = tds[2].strip() if len(tds) > 2 else ""
                                 row_reason_raw = tds[4].strip() if len(tds) > 4 else ""
                                 row_rk = _normalize_reason_key(row_reason_raw)
                                 status_cand = tds[11].strip() if len(tds) >= 12 else ""
-                                _cache_order_dispute(raw_oid, cand_did, row_reason_raw, status_cand)
+                                _cache_order_dispute(raw_oid, cand_did, row_reason_raw, status_cand, row_contractor)
                                 if row_rk == "revision" and req_reason != "revision":
+                                    continue
+                                if req_contractor and not _contractor_match(req_contractor, row_contractor):
                                     continue
                                 is_closed_row = _is_closed_status(status_cand)
                                 reason_matches = (not req_reason) or (row_rk == req_reason)
@@ -2812,6 +2874,8 @@ def close_dispute_via_direct_http(dispute_id: str = None, order_id: str = None, 
                 }
 
     if not clean_did:
+        if req_contractor:
+            return False, f"No dispute found on Tista for Order #{raw_oid or order_id} ({req_contractor})"
         return False, f"No dispute found on Tista for Order #{raw_oid or order_id}"
 
     # 4. Get session CSRF token (instant if cached)
@@ -3029,7 +3093,7 @@ def read_dispute_status(session, dispute_id: str):
     except Exception:
         return None
 
-def close_dispute_on_tista(dispute_id: str = None, order_id: str = None, amount: float = 2.0, comment: str = None, fault_severity: str = None, headless: bool = False, dispute_reason: str = None):
+def close_dispute_on_tista(dispute_id: str = None, order_id: str = None, amount: float = 2.0, comment: str = None, fault_severity: str = None, headless: bool = False, dispute_reason: str = None, contractor: str = None):
     """
     Charges the specified amount to vendor and closes the dispute on Tista.
     Uses ultra-fast direct HTTP session (completes in ~0.4 - 0.8s with zero browser launch overhead).
@@ -3042,7 +3106,8 @@ def close_dispute_on_tista(dispute_id: str = None, order_id: str = None, amount:
             amount=amount,
             comment=comment,
             fault_severity=fault_severity,
-            dispute_reason=dispute_reason
+            dispute_reason=dispute_reason,
+            contractor=contractor
         )
     except Exception as e:
         ok, res = False, str(e)
@@ -3108,6 +3173,7 @@ def batch_close_disputes_on_tista(items: list, headless: bool = False):
             comment=it.get("comment") or "",
             fault_severity=it.get("fault_severity") or None,
             dispute_reason=it.get("dispute_reason") or None,
+            contractor=it.get("contractor") or None,
         )
         if r.get("error"):
             r = {**r, "success": False}
@@ -4039,9 +4105,10 @@ class TistaRequestHandler(SimpleHTTPRequestHandler):
             comment = qs.get("comment", [""])[0]
             fault_severity = qs.get("fault_severity", [""])[0] or None
             dispute_reason = qs.get("dispute_reason", [""])[0] or None
-            print(f"\n[API] Received close_dispute request: order_id={order_id}, dispute_id={dispute_id}, amount={amount}, fault_severity={fault_severity}, reason={dispute_reason}")
+            contractor = qs.get("contractor", [""])[0] or None
+            print(f"\n[API] Received close_dispute request: order_id={order_id}, dispute_id={dispute_id}, amount={amount}, fault_severity={fault_severity}, reason={dispute_reason}, contractor={contractor}")
             try:
-                res = close_dispute_on_tista(dispute_id=dispute_id, order_id=order_id, amount=amount, comment=comment, fault_severity=fault_severity, headless=DEFAULT_HEADLESS, dispute_reason=dispute_reason)
+                res = close_dispute_on_tista(dispute_id=dispute_id, order_id=order_id, amount=amount, comment=comment, fault_severity=fault_severity, headless=DEFAULT_HEADLESS, dispute_reason=dispute_reason, contractor=contractor)
                 self.send_response(502 if res.get("error") else 200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.end_headers()
@@ -4156,9 +4223,10 @@ class TistaRequestHandler(SimpleHTTPRequestHandler):
             comment = data.get("comment", "")
             fault_severity = data.get("fault_severity") or None
             dispute_reason = data.get("dispute_reason") or None
-            print(f"\n[API POST] Close dispute: order_id={order_id}, dispute_id={dispute_id}, amount={amount}, fault_severity={fault_severity}, reason={dispute_reason}")
+            contractor = data.get("contractor") or None
+            print(f"\n[API POST] Close dispute: order_id={order_id}, dispute_id={dispute_id}, amount={amount}, fault_severity={fault_severity}, reason={dispute_reason}, contractor={contractor}")
             try:
-                res = close_dispute_on_tista(dispute_id=dispute_id, order_id=order_id, amount=amount, comment=comment, fault_severity=fault_severity, headless=DEFAULT_HEADLESS, dispute_reason=dispute_reason)
+                res = close_dispute_on_tista(dispute_id=dispute_id, order_id=order_id, amount=amount, comment=comment, fault_severity=fault_severity, headless=DEFAULT_HEADLESS, dispute_reason=dispute_reason, contractor=contractor)
                 self.send_response(502 if res.get("error") else 200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.end_headers()
