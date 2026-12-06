@@ -620,6 +620,15 @@ def fetch_order_from_tista(order_id: str, headless: bool = True):
                         urls = [u.rstrip(".,;!?')\"") for u in re.findall(r"https?://[^\s<>\x22\x27,]+", c_val)]
                         if urls:
                             out["comment_link"] = urls[0]
+                            if not out.get("filenames"):
+                                try:
+                                    lf_map = extract_files_from_links([out["comment_link"]])
+                                    extracted = next((v for v in lf_map.values() if v), [])
+                                    if extracted:
+                                        out["filenames"] = extracted
+                                        out["filenames_count"] = len(extracted)
+                                except Exception:
+                                    pass
             except Exception:
                 pass
 
@@ -2144,17 +2153,16 @@ def fetch_disputes_batch_from_tista(filters: dict = None, headless: bool = False
             print(f"[*] Falling back to Playwright for {len(uncached_oids)} orders: {uncached_oids}")
     stage_pool.shutdown(wait=False)
 
-    # Quality/Correction rows: the link is only a fallback when Tista has no files for the order.
+    # Quality/Correction rows: fetch comments/links too when deep scanning so Dropbox links narrow partial disputes.
     if deep_scan and not single_clean_id:
         fetch_comments([r.get("dispute_id") for r in rows
-                        if not _is_delay(r) and _oid(r) in needs_link_oids
-                        and not _cache_has(_cache_paths(_oid(r))[0], "files")])
+                        if not _is_delay(r) and _oid(r) in needs_link_oids])
 
     # Stage C: filenames from external links, all at once in one headless browser.
     links_to_extract = []
     for r_check in rows:
         link_c = link_map.get(str(r_check.get("dispute_id") or "").strip())
-        if link_c and _oid(r_check) in needs_link_oids:
+        if link_c and (_oid(r_check) in needs_link_oids or not _is_delay(r_check)):
             links_to_extract.append(link_c)
     link_files_map = extract_files_from_links(links_to_extract) if links_to_extract else {}
 
@@ -2251,17 +2259,14 @@ def fetch_disputes_batch_from_tista(filters: dict = None, headless: bool = False
                     detected_dur = cdata.get("order_duration")
                 raw_files = cdata.get("files", [])
 
-                # For Delay disputes, filter strictly to the delayed files and slice to dispute qty
+                # Filter to disputed files (from comment/Dropbox link) when matched, then slice to qty
                 target_files = raw_files
-                if reason_name.lower() == "delay":
-                    if disp_files:
-                        disp_set = set(Path(f).name.lower().strip() for f in disp_files)
-                        matched = [f for f in raw_files if Path(f.get("filename", "")).name.lower().strip() in disp_set]
-                        if matched:
-                            target_files = matched
-                    if qty and len(target_files) > qty:
-                        target_files = target_files[:qty]
-                elif qty and len(target_files) > qty:
+                if disp_files:
+                    disp_set = set(Path(f).name.lower().strip() for f in disp_files)
+                    matched = [f for f in raw_files if Path(f.get("filename", "")).name.lower().strip() in disp_set]
+                    if matched:
+                        target_files = matched
+                if qty and len(target_files) > qty:
                     target_files = target_files[:qty]
 
                 for f0 in target_files:
@@ -3613,79 +3618,138 @@ def parse_google_slides_presentation(slide_url: str):
             slide_services = extract_slide_services(slide_text)
             service = slide_services[0] if slide_services else "Clipping path"
 
-            # Filenames & All images
-            is_all_images = bool(re.search(r"\b(?:all\s*images?|all\s*files?)\b", slide_text, re.I))
-            file_list = []
-            
-            if not is_all_images:
-                shapes = re.findall(r'<div[^>]*class=["\'](?:shape|group)["\'][^>]*style=["\']([^"\']*)["\'][^>]*>([\s\S]*?)</div>', sec)
-                for style, inner in shapes:
-                    st_clean = clean_html_block(inner)
-                    lines = [l.strip() for l in re.split(r'[\r\n\x0b]+', st_clean) if l.strip()]
-                    
-                    if any("image name" in l.lower() for l in lines):
-                        started = False
-                        for l in lines:
-                            if "image name" in l.lower():
-                                raw_after = re.sub(r'^.*?image\s*name\s*[:#-]*\s*', '', l, flags=re.I).strip()
-                                after = raw_after.lstrip("•-* \t").strip()
-                                if raw_after in ("--", "---", "----", "none", "n/a") or after.lower() in ("all image", "all images", "all files"):
-                                    is_all_images = True
-                                    file_list = []
-                                    break
-                                if after and not after.lower().startswith("ul.") and len(after) > 2:
-                                    file_list.append(after)
-                                    started = True
-                                    continue
-                                elif not after:
-                                    started = True
-                                    continue
-                            if started:
-                                cl = l.lstrip("•-* \t").strip()
-                                if cl.lower().startswith("ul.") or "{" in cl or "list-style" in cl:
-                                    continue
-                                if any(cl.lower().startswith(p) for p in [
-                                    "original image", "completed image", "fault area", "none", "checked by",
-                                    "report type", "job id", "order id", "instruction", "service", "note",
-                                    "investigation", "format", "correction", "error severity", "date:", "subs:"
-                                ]):
-                                    break
-                                if cl.lower() in ("all image", "all images", "--", "---"):
-                                    is_all_images = True
-                                    file_list = []
-                                    break
-                                if len(cl) >= 2:
-                                    file_list.append(cl)
-                        if file_list or is_all_images:
-                            break
+            # Filenames, storage/Dropbox links, & All images
+            def _extract_slide_storage_links(raw_fragment):
+                found = []
+                if not raw_fragment:
+                    return found
+                import html as _html
+                from urllib.parse import urlparse as _uparse, parse_qs as _pqs
+                def _add_url(u):
+                    u = _html.unescape(str(u or "")).strip().rstrip(".,;!?')\"")
+                    if not u.startswith(("http://", "https://")):
+                        return
+                    try:
+                        pr = _uparse(u)
+                        if "google.com" in (pr.netloc or "").lower() and pr.path == "/url":
+                            qs = _pqs(pr.query)
+                            if qs.get("q"):
+                                u = str(qs["q"][0]).strip().rstrip(".,;!?')\"")
+                    except Exception:
+                        pass
+                    if "docs.google.com/presentation" in u.lower():
+                        return
+                    if u not in found:
+                        found.append(u)
+                for href in re.findall(r'<a[^>]+href=["\']([^"\']+)["\']', raw_fragment, re.I):
+                    _add_url(href)
+                plain = re.sub(r"<[^>]+>", " ", _html.unescape(raw_fragment))
+                for u in re.findall(r'https?://[^\s<>"\',]+', plain):
+                    _add_url(u)
+                return found
 
-                    if ("left:640px" in style or "left: 640px" in style) and ("top:34" in style or "height:14" in style):
-                        for l in lines:
-                            cl = l.lstrip("•-* \t").strip()
-                            if cl.lower() in ("image name:", "image name", "original image", "completed image", "fault area", "none"):
+            explicit_all_images = False
+            file_list = []
+            slide_links = []
+
+            shapes = re.findall(r'<div[^>]*class=["\'](?:shape|group)["\'][^>]*style=["\']([^"\']*)["\'][^>]*>([\s\S]*?)</div>', sec)
+            for style, inner in shapes:
+                st_clean = clean_html_block(inner)
+                lines = [l.strip() for l in re.split(r'[\r\n\x0b]+', st_clean) if l.strip()]
+
+                if any("image name" in l.lower() for l in lines):
+                    started = False
+                    shape_img_lines = []
+                    for l in lines:
+                        if "image name" in l.lower():
+                            raw_after = re.sub(r'^.*?image\s*name\s*[:#-]*\s*', '', l, flags=re.I).strip()
+                            after = raw_after.lstrip("•-* \t").strip()
+                            if raw_after in ("--", "---", "----", "none", "n/a") or after.lower() in ("all image", "all images", "all files"):
+                                explicit_all_images = True
+                                file_list = []
+                                break
+                            if after and not after.lower().startswith("ul.") and len(after) > 2:
+                                shape_img_lines.append(after)
+                                if not re.match(r'^https?://', after, re.I):
+                                    file_list.append(after)
+                                started = True
                                 continue
-                            if cl.lower() in ("all image", "all images"):
-                                is_all_images = True
+                            elif not after:
+                                started = True
+                                continue
+                        if started:
+                            cl = l.lstrip("•-* \t").strip()
+                            if cl.lower().startswith("ul.") or "{" in cl or "list-style" in cl:
+                                continue
+                            if any(cl.lower().startswith(p) for p in [
+                                "original image", "completed image", "fault area", "none", "checked by",
+                                "report type", "job id", "order id", "instruction", "service", "note",
+                                "investigation", "format", "correction", "error severity", "date:", "subs:"
+                            ]):
+                                break
+                            if cl.lower() in ("all image", "all images", "all files", "--", "---"):
+                                if not slide_links and not file_list:
+                                    explicit_all_images = True
                                 break
                             if len(cl) >= 2:
-                                file_list.append(cl)
-                        if file_list or is_all_images:
+                                shape_img_lines.append(cl)
+                                if not re.match(r'^https?://', cl, re.I) and cl.lower() not in (
+                                    "link", "dropbox", "dropbox link", "transfer link", "drive link",
+                                    "google drive", "download", "folder", "click here", "file link", "files link"
+                                ):
+                                    file_list.append(cl)
+                    for sl in _extract_slide_storage_links(inner):
+                        if sl not in slide_links:
+                            slide_links.append(sl)
+                    for line_txt in shape_img_lines:
+                        for sl in _extract_slide_storage_links(line_txt):
+                            if sl not in slide_links:
+                                slide_links.append(sl)
+                    if file_list or slide_links or explicit_all_images:
+                        break
+
+                if ("left:640px" in style or "left: 640px" in style) and ("top:34" in style or "height:14" in style):
+                    for sl in _extract_slide_storage_links(inner):
+                        if sl not in slide_links:
+                            slide_links.append(sl)
+                    for l in lines:
+                        cl = l.lstrip("•-* \t").strip()
+                        if cl.lower() in ("image name:", "image name", "original image", "completed image", "fault area", "none"):
+                            continue
+                        if cl.lower() in ("all image", "all images", "all files"):
+                            if not slide_links and not file_list:
+                                explicit_all_images = True
                             break
+                        if re.match(r'^https?://', cl, re.I):
+                            for sl in _extract_slide_storage_links(cl):
+                                if sl not in slide_links:
+                                    slide_links.append(sl)
+                        elif len(cl) >= 2:
+                            file_list.append(cl)
+                    if file_list or slide_links or explicit_all_images:
+                        break
 
-                if not file_list and not is_all_images:
-                    top_m = re.search(r"^([\s\S]*?)(?=Type of error|Error Severity|Fault severity)", slide_text, re.I)
-                    if top_m:
-                        lines = [l.strip() for l in re.split(r'[\r\n\x0b]+', top_m.group(1)) if l.strip()]
-                        for l in lines:
-                            cl = l.lstrip("•-* \t").strip()
-                            if cl.lower() in ("image name:", "image name", "original image", "completed image", "fault area", "none"):
-                                continue
-                            if cl.lower() in ("all image", "all images"):
-                                is_all_images = True
-                                break
-                            if len(cl) >= 2 and not cl.startswith("http") and not cl.lower().startswith("report"):
-                                file_list.append(cl)
+            if not file_list and not slide_links and not explicit_all_images:
+                top_m = re.search(r"^([\s\S]*?)(?=Type of error|Error Severity|Fault severity)", slide_text, re.I)
+                if top_m:
+                    lines = [l.strip() for l in re.split(r'[\r\n\x0b]+', top_m.group(1)) if l.strip()]
+                    for l in lines:
+                        cl = l.lstrip("•-* \t").strip()
+                        if cl.lower() in ("image name:", "image name", "original image", "completed image", "fault area", "none"):
+                            continue
+                        if cl.lower() in ("all image", "all images", "all files"):
+                            explicit_all_images = True
+                            break
+                        if cl.startswith("http"):
+                            for sl in _extract_slide_storage_links(cl):
+                                if sl not in slide_links:
+                                    slide_links.append(sl)
+                        elif len(cl) >= 2 and not cl.lower().startswith("report"):
+                            file_list.append(cl)
 
+            is_all_images = (not file_list and not slide_links) and (
+                explicit_all_images or bool(re.search(r"\b(?:all\s*images?|all\s*files?)\b", slide_text, re.I))
+            )
             cleaned_filenames = clean_file_names_list(file_list)
             parsed_jobs.append({
                 "slide_id": slide_id_val,
@@ -3699,7 +3763,8 @@ def parse_google_slides_presentation(slide_url: str):
                 "reason": clean_reason,
                 "report_type": raw_rep or clean_reason,
                 "is_all_images": is_all_images,
-                "filenames": cleaned_filenames
+                "filenames": cleaned_filenames,
+                "slide_links": slide_links
             })
 
     # If HTML export returned no jobs, fall back to TXT export
@@ -3731,13 +3796,19 @@ def parse_google_slides_presentation(slide_url: str):
                     fault_qty = int(qf_m.group(2)) if qf_m else None
                     img_m = re.search(r"Image name:\s*([\s\S]*?)(?=Instruction:|Service:|Note:|Investigation:|Format:|Checked by:|$)", c, re.I)
                     raw_images = img_m.group(1).strip() if img_m else ""
-                    is_all_images = bool(re.search(r"\ball\s*images?\b", raw_images, re.I))
+                    txt_links = [
+                        u.rstrip(".,;!?')\"")
+                        for u in re.findall(r'https?://[^\s<>"\',]+', raw_images)
+                        if "docs.google.com/presentation" not in u.lower()
+                    ]
                     fl = []
-                    if not is_all_images:
-                        for line in raw_images.splitlines():
-                            cl = line.strip().lstrip("•-* \t").strip()
-                            if cl and cl not in ("--", "---") and len(cl) >= 2:
-                                fl.append(cl)
+                    for line in raw_images.splitlines():
+                        cl = line.strip().lstrip("•-* \t").strip()
+                        if not cl or cl in ("--", "---") or re.match(r'^https?://', cl, re.I):
+                            continue
+                        if cl.lower() not in ("all image", "all images", "all files") and len(cl) >= 2:
+                            fl.append(cl)
+                    is_all_images = (not txt_links and not fl) and bool(re.search(r"\b(?:all\s*images?|all\s*files?)\b", raw_images, re.I))
                     rep_m = re.search(r"Report\s*type\s*[:#-]*\s*([^\n\r]+)", c, re.I)
                     raw_rep = rep_m.group(1).strip() if rep_m else ""
                     if re.search(r"\b(?:SM\s*Correction|Instruction\s*mistake\s*by\s*SM)\b", c, re.I) or "sm correction" in raw_rep.lower():
@@ -3769,10 +3840,54 @@ def parse_google_slides_presentation(slide_url: str):
                         "reason": clean_reason,
                         "report_type": raw_rep or clean_reason,
                         "is_all_images": is_all_images,
-                        "filenames": clean_file_names_list(fl)
+                        "filenames": clean_file_names_list(fl),
+                        "slide_links": txt_links
                     })
         except Exception as e:
             print(f"[!] TXT fallback error: {e}")
+
+    # Batch-extract filenames from any Dropbox / Transfer / Storage links found in slide "Image name" fields
+    all_slide_links = []
+    for j in parsed_jobs:
+        for lnk in (j.get("slide_links") or []):
+            if lnk and lnk not in all_slide_links:
+                all_slide_links.append(lnk)
+
+    if all_slide_links:
+        print(f"[*] Extracting filenames from {len(all_slide_links)} Google Slides storage link(s)...")
+        try:
+            import link_files as _lf
+            slide_link_map = extract_files_from_links(all_slide_links) or {}
+            clean_fn = _lf.clean_link
+        except Exception as le:
+            print(f"[!] Slide link extraction failed: {le}")
+            slide_link_map = {}
+            clean_fn = lambda u: u
+        for j in parsed_jobs:
+            s_links = j.pop("slide_links", []) or []
+            if s_links:
+                j["comment_link"] = s_links[0]
+            merged = []
+            seen_names = set()
+            for fn in (j.get("filenames") or []):
+                k = fn.strip().lower()
+                if k and k not in seen_names:
+                    seen_names.add(k)
+                    merged.append(fn)
+            for lnk in s_links:
+                c_lnk = clean_fn(lnk)
+                extracted = slide_link_map.get(c_lnk) or slide_link_map.get(lnk) or []
+                for fn in extracted:
+                    k = str(fn).strip().lower()
+                    if k and k not in seen_names:
+                        seen_names.add(k)
+                        merged.append(fn)
+            if merged:
+                j["filenames"] = merged
+                j["is_all_images"] = False
+    else:
+        for j in parsed_jobs:
+            j.pop("slide_links", None)
 
     # Check if any orders lack cached files, and batch-extract them in ONE fast Playwright pass
     uncached_slide_oids = []

@@ -295,5 +295,105 @@ class PixelTierTests(unittest.TestCase):
         self.assertEqual(ov, 20.88)
 
 
+class GoogleSlidesAndLinkTests(unittest.TestCase):
+    def test_filename_from_direct_storage_url(self):
+        import link_files
+        self.assertEqual(
+            link_files._filename_from_url_path("https://www.dropbox.com/scl/fi/abc123/product%20shot.tif?rlkey=xyz&dl=0"),
+            "product shot.tif",
+        )
+        self.assertIsNone(
+            link_files._filename_from_url_path("https://www.dropbox.com/t/GfcCmirvL7K1yEZc")
+        )
+
+    def test_slides_parser_handles_link_mixed_and_all_images(self):
+        html_doc = """
+        <html><body>
+        <section class="slide-content">
+          <div class="shape" style="top:10px;left:10px">
+            <p>Checked by: Osman Report type: Correction</p>
+            <p>Job ID: #460561</p>
+            <p>Quantity/Fault: 103 / 2</p>
+            <p>Subs: Cutout Edge</p>
+            <p>Error Severity :- Low</p>
+            <p>Service: Existing shadow</p>
+            <p>Instruction: Apply shadow to all images carefully.</p>
+          </div>
+          <div class="shape" style="top:297px;left:646px">
+            <p>Image name:\x0bhttps://www.dropbox.com/t/GfcCmirvL7K1yEZc</p>
+          </div>
+        </section>
+        <section class="slide-content">
+          <div class="shape" style="top:10px;left:10px">
+            <p>Report type: Quality</p>
+            <p>Job ID: #460562</p>
+            <p>Quantity/Fault: 10 / 3</p>
+            <p>Subs: Edgebo</p>
+            <p>Error Severity :- Medium</p>
+            <p>Service: Clipping path</p>
+          </div>
+          <div class="shape" style="top:297px;left:646px">
+            <p>Image name:</p>
+            <p>manual_1.jpg</p>
+            <p><a href="https://www.google.com/url?q=https://www.dropbox.com/sh/xyz/folder">Link</a></p>
+          </div>
+        </section>
+        <section class="slide-content">
+          <div class="shape" style="top:10px;left:10px">
+            <p>Report type: Correction</p>
+            <p>Job ID: #460563</p>
+            <p>Quantity/Fault: 5 / 5</p>
+            <p>Subs: Pixel Path</p>
+            <p>Error Severity :- Low</p>
+            <p>Service: Clipping path</p>
+          </div>
+          <div class="shape" style="top:297px;left:646px">
+            <p>Image name: All images</p>
+          </div>
+        </section>
+        </body></html>
+        """
+        class FakeUrlResp:
+            def __init__(self, text):
+                self._b = text.encode("utf-8")
+            def read(self):
+                return self._b
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+
+        import urllib.request
+        orig_urlopen = urllib.request.urlopen
+        orig_extract = t.extract_files_from_links
+        orig_batch_api = t.fetch_orders_files_direct_api_batch
+        urllib.request.urlopen = lambda req, **kw: FakeUrlResp(
+            html_doc if "export/html" in (req.full_url if hasattr(req, "full_url") else str(req)) else ""
+        )
+        t.extract_files_from_links = lambda urls: {
+            "https://www.dropbox.com/t/GfcCmirvL7K1yEZc": ["a.tif", "b.tif"],
+            "https://www.dropbox.com/sh/xyz/folder": ["b_link.tif", "manual_1.jpg", "c_link.tif"],
+        }
+        t.fetch_orders_files_direct_api_batch = lambda oids: []
+        try:
+            res = t.parse_google_slides_presentation("https://docs.google.com/presentation/d/TEST123/edit")
+        finally:
+            urllib.request.urlopen = orig_urlopen
+            t.extract_files_from_links = orig_extract
+            t.fetch_orders_files_direct_api_batch = orig_batch_api
+
+        jobs = {j["order_id"]: j for j in res["jobs"]}
+        self.assertEqual(jobs["460561"]["filenames"], ["a.tif", "b.tif"])
+        self.assertEqual(jobs["460561"]["comment_link"], "https://www.dropbox.com/t/GfcCmirvL7K1yEZc")
+        self.assertFalse(jobs["460561"]["is_all_images"])
+
+        self.assertEqual(jobs["460562"]["filenames"], ["manual_1.jpg", "b_link.tif", "c_link.tif"])
+        self.assertEqual(jobs["460562"]["comment_link"], "https://www.dropbox.com/sh/xyz/folder")
+        self.assertFalse(jobs["460562"]["is_all_images"])
+
+        self.assertTrue(jobs["460563"]["is_all_images"])
+        self.assertEqual(jobs["460563"]["filenames"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

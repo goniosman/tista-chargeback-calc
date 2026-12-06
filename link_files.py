@@ -35,7 +35,9 @@ if IS_CLOUD_ENV:
         "--mute-audio",
         "--disable-software-rasterizer",
     ]
-FILE_EXT_RE = r"(?:jpg|jpeg|png|psd|tif|tiff|cr2|raw|dng|ai|eps|pdf)"
+from urllib.parse import urlparse, unquote
+
+FILE_EXT_RE = r"(?:jpg|jpeg|png|psd|psb|tif|tiff|cr2|raw|dng|ai|eps|pdf|webp|nef|arw|orf|raf|rw2|bmp|tga|svg)"
 
 # Same extraction logic the app used before (text nodes + common attributes), run once the page settles.
 _DOM_FILENAMES_JS = """() => {
@@ -68,6 +70,18 @@ def _is_dropbox_transfer(url: str) -> bool:
     return bool(re.search(r"dropbox\.com/t/", url))
 
 
+def _filename_from_url_path(url: str):
+    """Fallback for direct single-file share links (e.g. dropbox.com/scl/fi/.../file.psd)."""
+    try:
+        path = unquote(urlparse(url).path or "")
+        last = path.rstrip("/").split("/")[-1]
+        if last and re.search(rf"\.{FILE_EXT_RE}$", last, re.I):
+            return last
+    except Exception:
+        pass
+    return None
+
+
 async def _extract_one(context, url: str, sem: asyncio.Semaphore) -> list:
     async with sem:
         page = await context.new_page()
@@ -89,10 +103,16 @@ async def _extract_one(context, url: str, sem: asyncio.Semaphore) -> list:
                 await page.wait_for_load_state("networkidle", timeout=SETTLE_TIMEOUT_MS)
             except Exception:
                 pass  # busy pages never go idle; scan what has rendered
-            return await page.evaluate(_DOM_FILENAMES_JS)
+            files = await page.evaluate(_DOM_FILENAMES_JS)
+            if not files:
+                fallback_name = _filename_from_url_path(url)
+                if fallback_name:
+                    files = [fallback_name]
+            return files
         except Exception as e:
             print(f"[!] Link file extraction note for {url}: {e}")
-            return []
+            fallback_name = _filename_from_url_path(url)
+            return [fallback_name] if fallback_name else []
         finally:
             await page.close()
 

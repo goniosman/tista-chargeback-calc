@@ -1773,6 +1773,8 @@ function paneCor(){
   </div>
 
   <!-- 2-Column Details & Total Chargeback Section -->
+  ${commentLinkExtractorCard('cor', d)}
+
   <div class="top">
     <!-- Left Card: Chargeback details -->
     <div class="card">
@@ -1893,32 +1895,7 @@ function paneDel(){
   </div>
 
   <!-- Dispute Comment & Link Extractor -->
-  <div class="card" style="margin-bottom:20px" id="del-comment-card">
-    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;flex-wrap:wrap;gap:8px">
-      <strong style="font-size:14px;color:var(--ink)">💬 Dispute Comment & Storage Link:</strong>
-      <span style="font-size:12px;color:var(--muted)">(Auto-extracts filenames from Dropbox/storage links & sets Quantity)</span>
-    </div>
-    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-      <input id="del-link-input" placeholder="Paste Dropbox / Transfer / Storage Link from Dispute Comment..." style="flex:1;min-width:260px" value="${esc(d.comment_link||'')}">
-      <button class="btn" id="del-link-extract-btn" type="button" style="font-weight:600">⚡ Extract Files</button>
-      <span id="del-link-status" class="sub" style="font-weight:500"></span>
-    </div>
-    ${d.comment ? `
-      <div style="margin-top:10px;font-size:12.5px;color:var(--muted);background:var(--soft);padding:8px 12px;border-radius:6px;border:1px solid var(--line)">
-        <strong style="color:var(--ink)">Dispute Comment:</strong> ${esc(d.comment)}
-      </div>
-    ` : ''}
-    ${(d.filenames && d.filenames.length) ? `
-      <details style="margin-top:10px;background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:10px" open>
-        <summary style="cursor:pointer;font-weight:600;color:var(--accent);font-size:13px;outline:none">
-          📁 Extracted Delayed Files (${d.filenames.length}) - Click to collapse/expand
-        </summary>
-        <div style="margin-top:8px;max-height:160px;overflow-y:auto;display:flex;flex-wrap:wrap;gap:5px">
-          ${d.filenames.map(fn => `<span style="font-size:11px;font-family:var(--font-mono);background:var(--surface);padding:3px 8px;border-radius:4px;border:1px solid var(--line)">${esc(fn)}</span>`).join('')}
-        </div>
-      </details>
-    ` : ''}
-  </div>
+  ${commentLinkExtractorCard('del', d)}
 
   <div class="top">
     <!-- Left Card: Delay details -->
@@ -2390,11 +2367,42 @@ async function fetchLiveTista(idInputId='au-id', statusId='au-status', autoApply
   }
 }
 
-async function extractFilesFromDelLink(){
-  const input = $('del-link-input');
-  const status = $('del-link-status');
-  const btn = $('del-link-extract-btn');
-  const url = (input ? input.value : '').trim();
+function commentLinkExtractorCard(key, d){
+  const label = key === 'cor' ? 'Extracted Disputed Files' : 'Extracted Delayed Files';
+  return `
+  <div class="card" style="margin-bottom:20px" id="${key}-comment-card">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;flex-wrap:wrap;gap:8px">
+      <strong style="font-size:14px;color:var(--ink)">💬 Dispute Comment & Storage Link:</strong>
+      <span style="font-size:12px;color:var(--muted)">(Auto-extracts filenames from Dropbox/storage links & sets Quantity)</span>
+    </div>
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <input id="${key}-link-input" placeholder="Paste Dropbox / Transfer / Storage Link from Dispute Comment..." style="flex:1;min-width:260px" value="${esc(d.comment_link||'')}">
+      <button class="btn" id="${key}-link-extract-btn" type="button" style="font-weight:600">⚡ Extract Files</button>
+      <span id="${key}-link-status" class="sub" style="font-weight:500"></span>
+    </div>
+    ${d.comment ? `
+      <div style="margin-top:10px;font-size:12.5px;color:var(--muted);background:var(--soft);padding:8px 12px;border-radius:6px;border:1px solid var(--line)">
+        <strong style="color:var(--ink)">Dispute Comment:</strong> ${esc(d.comment)}
+      </div>
+    ` : ''}
+    ${(d.filenames && d.filenames.length) ? `
+      <details style="margin-top:10px;background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:10px" open>
+        <summary style="cursor:pointer;font-weight:600;color:var(--accent);font-size:13px;outline:none">
+          📁 ${label} (${d.filenames.length}) - Click to collapse/expand
+        </summary>
+        <div style="margin-top:8px;max-height:160px;overflow-y:auto;display:flex;flex-wrap:wrap;gap:5px">
+          ${d.filenames.map(fn => `<span style="font-size:11px;font-family:var(--font-mono);background:var(--surface);padding:3px 8px;border-radius:4px;border:1px solid var(--line)">${esc(fn)}</span>`).join('')}
+        </div>
+      </details>
+    ` : ''}
+  </div>`;
+}
+
+async function extractFilesFromStorageLink(key = 'del', overrideUrl = ''){
+  const input = $(`${key}-link-input`);
+  const status = $(`${key}-link-status`);
+  const btn = $(`${key}-link-extract-btn`);
+  const url = String(overrideUrl || (input ? input.value : '') || '').trim();
   if(!url){
     if(status) { status.textContent = 'Please enter a URL'; status.style.color = 'var(--danger)'; }
     return;
@@ -2405,13 +2413,19 @@ async function extractFilesFromDelLink(){
     const res = await fetch(`${API_BASE}/api/fetch_link_files?url=${encodeURIComponent(url)}`);
     const data = await res.json();
     if(data.success && data.filenames && data.filenames.length){
-      S.del.comment_link = url;
-      S.del.filenames = data.filenames;
-      S.del.qty = data.filenames.length;
+      const target = S[key] || (S[key] = {});
+      target.comment_link = url;
+      target.filenames = data.filenames;
+      target.qty = data.filenames.length;
+      if(key === 'cor' && S.corAuto && Array.isArray(S.corAuto.files) && S.corAuto.files.length){
+        const wanted = new Set(data.filenames.map(n => String(n).split('/').pop().trim().toLowerCase()));
+        const matchedIds = S.corAuto.files.filter(f => wanted.has(String(f.filename || '').split('/').pop().trim().toLowerCase())).map(f => f.id);
+        if(matchedIds.length) S.corSelectedIds = matchedIds;
+      }
       save(); render();
-      if($('del-link-status')) {
-        $('del-link-status').textContent = `✓ Extracted ${data.filenames.length} files! Set Quantity = ${data.filenames.length}`;
-        $('del-link-status').style.color = 'green';
+      if($(`${key}-link-status`)) {
+        $(`${key}-link-status`).textContent = `✓ Extracted ${data.filenames.length} files! Set Quantity = ${data.filenames.length}`;
+        $(`${key}-link-status`).style.color = 'green';
       }
     } else {
       if(status) { status.textContent = 'No filenames found in link.'; status.style.color = 'var(--danger)'; }
@@ -2422,6 +2436,8 @@ async function extractFilesFromDelLink(){
     if(btn) { btn.disabled = false; btn.textContent = '⚡ Extract Files'; }
   }
 }
+
+const extractFilesFromDelLink = () => extractFilesFromStorageLink('del');
 
 
 const SAMPLE_COR_457696 = {
@@ -3060,7 +3076,11 @@ async function fetchQuickCorrectionTab(oid, statusId='cor-quick-status'){
   if (parsed.type === 'slides') {
     return fetchSingleOrderFromSlide('', parsed.url, 'cor');
   }
-  const cleanId = parsed.id || String(rawInput || '').trim().replace(/\D/g, '');
+  const trimmedRaw = String(rawInput || '').trim();
+  if (!parsed.id && /^https?:\/\//i.test(trimmedRaw)) {
+    return extractFilesFromStorageLink('cor', trimmedRaw);
+  }
+  const cleanId = parsed.id || trimmedRaw.replace(/\D/g, '');
   if(!cleanId){ alert('Please enter an Order ID or paste a link first.'); return; }
   oid = cleanId;
 
@@ -3097,6 +3117,10 @@ async function fetchQuickCorrectionTab(oid, statusId='cor-quick-status'){
     if(f.pix) S.cor.pix = f.pix;
     if(f.sev) S.cor.sev = f.sev;
     if(f.qty != null) S.cor.qty = f.qty;
+    S.cor.comment = data.comment || '';
+    S.cor.comment_link = data.comment_link || '';
+    S.cor.filenames = Array.isArray(data.filenames) ? data.filenames : [];
+    if(S.cor.filenames.length && !S.cor.qty) S.cor.qty = S.cor.filenames.length;
 
     S.tab = 'cor';
     save();
@@ -3582,6 +3606,7 @@ async function importFromGoogleSlides(slideUrl){
         cat: cat,
         pix: orderPix,
         is_all_images: !!job.is_all_images,
+        comment_link: job.comment_link || '',
         filenames: job.filenames || [],
         file_details: fileDetails,
         all_order_files: job.all_order_files || job.cached_files || fileDetails,
@@ -6171,7 +6196,8 @@ pane.addEventListener('click',e=>{
   else if(t.id==='del-quick-slide') fetchSingleOrderFromSlide($('del-quick-id') ? $('del-quick-id').value : '', $('del-slide-url') ? $('del-slide-url').value : '', 'del');
   else if(t.id==='del-slide-calc-btn') fetchSingleOrderFromSlide($('del-quick-id') ? $('del-quick-id').value : '', $('del-slide-url') ? $('del-slide-url').value : '', 'del');
   else if(t.id==='del-toggle-slide'){ S.showDelSlide = !S.showDelSlide; save(); render(); }
-  else if(t.id==='del-link-extract-btn') extractFilesFromDelLink();
+  else if(t.id==='del-link-extract-btn') extractFilesFromStorageLink('del');
+  else if(t.id==='cor-link-extract-btn') extractFilesFromStorageLink('cor');
   else if(t.id==='cor-quick-fetch') fetchQuickCorrectionTab($('cor-quick-id').value, 'cor-quick-status');
   else if(t.id==='cor-quick-slide') fetchSingleOrderFromSlide($('cor-quick-id') ? $('cor-quick-id').value : '', $('cor-slide-url') ? $('cor-slide-url').value : '', 'cor');
   else if(t.id==='cor-slide-calc-btn') fetchSingleOrderFromSlide($('cor-quick-id') ? $('cor-quick-id').value : '', $('cor-slide-url') ? $('cor-slide-url').value : '', 'cor');
@@ -6283,7 +6309,7 @@ function resetCalculatorState() {
   const inputIds = [
     'cor-quick-id', 'del-quick-id', 'cor-slide-url', 'del-slide-url', 'bt-slides-url',
     'bt-query', 'bt-filter-table', 'bt-paste-input', 'au-id', 'aucor-id', 'aucor-paste-names',
-    'del-link-input', 'au-json', 'aucor-json'
+    'del-link-input', 'cor-link-input', 'au-json', 'aucor-json'
   ];
   inputIds.forEach(id => {
     const el = $(id);
@@ -6292,7 +6318,7 @@ function resetCalculatorState() {
 
   const statusIds = [
     'cor-quick-status', 'del-quick-status', 'bt-status-text', 'bt-slides-status',
-    'au-status', 'aucor-status', 'aucor-match-status', 'del-link-status',
+    'au-status', 'aucor-status', 'aucor-match-status', 'del-link-status', 'cor-link-status',
     'cor-close-status', 'del-close-status', 'au-err', 'aucor-err'
   ];
   statusIds.forEach(id => {
