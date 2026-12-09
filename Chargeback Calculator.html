@@ -6660,13 +6660,8 @@ function applySelectedDateRange(s, e, autoClose) {
     }
   }
 
-  if (calSelectionStart) {
-    const p = calSelectionStart.split('-');
-    if (p.length === 3) {
-      calCurrentYear = parseInt(p[0], 10);
-      calCurrentMonth = parseInt(p[1], 10) - 1;
-    }
-  }
+  // Keep the visible month as-is so picking a day never shifts the grid
+  // (the view re-syncs to the start date when the picker is next opened).
 
   if (S.batch && S.batch.filters) {
     S.batch.filters.dateStart = calSelectionStart;
