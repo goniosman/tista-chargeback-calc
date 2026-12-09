@@ -1101,7 +1101,7 @@ tfoot td {
   position: relative;
 }
 
-.cal-day-cell:hover:not(.in-range):not(.other-month) {
+.cal-day-cell:hover:not(.in-range) {
   background: #f1f5f9;
   border-radius: 6px;
 }
@@ -6660,10 +6660,27 @@ function renderCalendarGrid() {
 
   let html = '';
 
-  // Previous month trailing days
+  const cellFor = (y, m, d, colIdx, otherMonth) => {
+    const dateStr = `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    const classes = ['cal-day-cell'];
+    if (otherMonth) classes.push('other-month');
+    let inRange = false;
+    if (startDate && endDate) inRange = (dateStr >= startDate && dateStr <= endDate);
+    else if (startDate) inRange = (dateStr === startDate);
+    if (inRange) {
+      classes.push('in-range');
+      if (dateStr === startDate) classes.push('range-start');
+      if (dateStr === endDate) classes.push('range-end');
+      if (colIdx === 0) classes.push('col-start');
+      if (colIdx === 6) classes.push('col-end');
+    }
+    return `<div class="${classes.join(' ')}" data-date="${dateStr}" data-col="${colIdx}">${d}</div>`;
+  };
+
+  // Previous month trailing days (selectable)
+  const pm = new Date(calCurrentYear, calCurrentMonth - 1, 1);
   for (let i = firstDay - 1; i >= 0; i--) {
-    const dayNum = prevMonthDays - i;
-    html += `<div class="cal-day-cell other-month">${dayNum}</div>`;
+    html += cellFor(pm.getFullYear(), pm.getMonth(), prevMonthDays - i, firstDay - 1 - i, true);
   }
 
   // Current month days
@@ -6700,8 +6717,9 @@ function renderCalendarGrid() {
   // Next month leading days to complete grid (up to 42 cells total)
   const totalCells = firstDay + daysInMonth;
   const remaining = (7 - (totalCells % 7)) % 7;
+  const nm = new Date(calCurrentYear, calCurrentMonth + 1, 1);
   for (let j = 1; j <= remaining; j++) {
-    html += `<div class="cal-day-cell other-month">${j}</div>`;
+    html += cellFor(nm.getFullYear(), nm.getMonth(), j, (totalCells + j - 1) % 7, true);
   }
 
   grid.innerHTML = html;
